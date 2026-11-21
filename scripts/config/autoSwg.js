@@ -1573,6 +1573,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     + 'The band is the 90% miss range: the next test reads within this many ppm of the projection 9 times in 10, so a narrower band is better. '
                     + 'Live rows were scored as each test arrived and decide; replay rows were worked out afterwards over the past and are only a quick early read.');
             self._elBenchStatus = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
+            // the Pool Assist plugin the bench runs in (njsPC GET /app/plugins/pool-assist): what is loaded, how long it held njsPC, failures
+            self._elBenchPlugin = $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.15rem 0' });
             self._elBenchCoverage = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
             self._elBenchCya = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
             self._elBenchWater = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' }).hide();
@@ -1609,6 +1611,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Water Balance', icon: '<i class="fas fa-flask"></i>' })
                 .attr('title', 'The pH and CSI between tests, each pH model\'s scores, the acid advice, and each acid dose against the chemistry.')
                 .on('click', function () { self._showBenchChem(); });
+            $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Model Parameters', icon: '<i class="fas fa-list-check"></i>' })
+                .attr('title', 'The model\'s parameters, read only, for sanity checks: the apparent volume against the entered gallons, depth, rain and evaporation, cell output, salt sensor offset, the fitted burn and pH constants.')
+                .on('click', function () { self._showBenchParams(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Models and Settings', icon: '<i class="fas fa-sliders"></i>' })
                 .attr('title', 'Copy, edit or retire a model, and the pool geometry and CYA settings. An edit makes a new version of the model, scored apart from the old one.')
                 .on('click', function () { self._showBenchSettings(); });
@@ -1647,9 +1652,18 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _loadBench: function () {
             var self = this, f = self._benchFmt;
             self._elBenchStatus.text('Loading the scoreboard...');
-            $.getApiService('/state/autoSwg/bench', null, function (b) {
+            self._loadBenchPlugin();
+            self._benchGet('/state/autoSwg/bench', function (b) {
                 self._bench = b || {};
                 b = self._bench;
+                if (b.pending) {
+                    // just after njsPC or the plugin started, while a long job runs: the scoreboard fills in when it finishes
+                    var q = b.queue || {}, rp = b.replay || {};
+                    self._elBenchStatus.text('The scoreboard is being worked out' + (q.running ? ' after the ' + q.running + ' running now' : '') + (rp.running ? ' (replay ' + (rp.done || 0) + ' of ' + (rp.total || '?') + ')' : '') + '. It fills in when that finishes.');
+                    clearTimeout(self._benchPoll);
+                    self._benchPoll = setTimeout(function () { if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench(); }, 5000);
+                    return;
+                }
                 var parts = [b.enabled === false ? 'The bench is off (Models and Settings turns it on).' : 'The bench is on.'];
                 parts.push('Last fit at a check: ' + (b.lastCheck ? f.when(b.lastCheck) : 'none since njsPC started') + '.');
                 parts.push('Last scoring: ' + (b.lastScored ? f.when(b.lastScored) : 'none since njsPC started') + '.');
@@ -1682,7 +1696,74 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (r.running) self._benchPoll = setTimeout(function () {
                     if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench();
                 }, 5000);
+            }, function (status) {
+                if (status === 503) self._elBenchStatus.text('The Model Bench is not loaded: the Pool Assist plugin is not running in njsPC (see the line below). SWG Assist works without it.');
+                else if (status === 404) self._elBenchStatus.text('This njsPC has no Model Bench.');
+                else self._elBenchStatus.text('The scoreboard could not be loaded' + (status ? ' (HTTP ' + status + ')' : '') + '.');
             });
+        },
+        // The plugin's own status (quiet: an njsPC without the plugin host has no such route, and the line stays empty).
+        _loadBenchPlugin: function () {
+            var self = this, f = self._benchFmt;
+            self._benchGet('/app/plugins/pool-assist', function (p) {
+                if (!p) { self._elBenchPlugin.text(''); return; }
+                var parts = [];
+                if (p.loaded) {
+                    var m = p.manifest || {};
+                    parts.push('Pool Assist ' + (m.version || '?') + (m.commit ? ' (' + String(m.commit).substring(0, 8) + ')' : '') + ' loaded ' + f.when(p.loadedAt) + (p.reloads ? ', ' + p.reloads + ' reload' + (p.reloads === 1 ? '' : 's') : '') + '.');
+                }
+                else parts.push('Pool Assist is not loaded' + (p.disabled ? ': ' + p.disabled : '') + '.');
+                var pl = p.plugin || {}, q = pl.queue || {};
+                if (q.running) parts.push('Working: ' + q.running + (q.waiting && q.waiting.length ? ', then ' + q.waiting.join(', ') : '') + '.');
+                if (p.eventLoop) parts.push('njsPC event loop: longest delay ' + p.eventLoop.maxMs + ' ms since start.');
+                if (p.worstBlock) parts.push('Longest plugin call: ' + p.worstBlock.what + ', ' + p.worstBlock.ms + ' ms (' + f.when(p.worstBlock.at) + ').');
+                if (p.failuresLast10Min) parts.push(p.failuresLast10Min + ' failure' + (p.failuresLast10Min === 1 ? '' : 's') + ' in the last 10 minutes.');
+                if (p.heap && p.heap.restartAdvised) parts.push('Memory has grown ' + p.heap.grownMb + ' MB over its reloads: restart njsPC when convenient.');
+                self._elBenchPlugin.text(parts.join('  '));
+                if (p.lastError) $('<span></span>').css({ color: '#c0392b', marginLeft: '.4rem' }).text('Last plugin error: ' + p.lastError).appendTo(self._elBenchPlugin);
+            }, function () { self._elBenchPlugin.text(''); });
+        },
+        // The model's parameters, read only (GET /state/autoSwg/bench/parameters): value, source, how many points and their spread, and a note.
+        _showBenchParams: function () {
+            var self = this;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchParams', { width: '760px', height: 'auto', title: 'Model Bench: Model Parameters',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', marginBottom: '.5rem' })
+                .text('Read only, for sanity checks. Entered: a setting. Measured: from the logs as they are. Fitted: a model\'s fit. n is how many points stand behind a value, and ± half the spread of the middle of them. '
+                    + 'Nothing here changes a model or the SWG %.');
+            var body = $('<div></div>').appendTo(dlg).text('Loading...');
+            var names = {
+                gallons: 'Volume entered', poolMathGallons: 'PoolMath volume', apparentVolumeSalt: 'Apparent volume (salt additions)', apparentVolumeStabilizer: 'Apparent volume (stabilizer additions)',
+                area: 'Surface area', meanDepth: 'Mean depth', spillMargin: 'Room before a spill', rainKPhysical: 'Rain dilution, physical', rainKInUse: 'Rain dilution in use',
+                evapScale: 'Evaporation scale', concentration7d: 'Concentration over 7 days', concentration30d: 'Concentration over 30 days', cellPpmPerHour: 'Cell output',
+                saltSensorOffset: 'Salt sensor offset', acidStrength: 'Acid strength the doses imply', burnMain: 'FC burn fit (main model)'
+            };
+            self._benchGet('/state/autoSwg/bench/parameters', function (r) {
+                body.empty();
+                var p = (r && r.params) || {};
+                var tbl = $('<table></table>').appendTo(body).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Parameter', 'Value', 'Source', 'n', 'Note'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                Object.keys(p).forEach(function (k) {
+                    var x = p[k] || {};
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    var v = typeof x.value === 'number' ? (Math.abs(x.value) >= 1000 ? Math.round(x.value).toLocaleString() : String(x.value)) : (typeof x.value === 'string' ? x.value : '--');
+                    if (typeof x.spread === 'number') v += ' ±' + (Math.abs(x.spread) >= 1000 ? Math.round(x.spread).toLocaleString() : (Math.round(x.spread * 100) / 100));
+                    if (x.unit) v += ' ' + x.unit;
+                    $('<td></td>').appendTo(tr).text(names[k] || (k.indexOf('ph_') === 0 ? 'pH model ' + k.substring(3) : k)).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(v).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(x.source || '').css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(typeof x.n === 'number' ? x.n : '').css({ padding: '.2rem .3rem' });
+                    var note = $('<td></td>').appendTo(tr).text(x.note || '').css({ padding: '.2rem .3rem', color: '#666' });
+                    if (Array.isArray(x.detail) && x.detail.length) {
+                        var lines = x.detail.map(function (d) {
+                            return self._benchFmt.day(d.t) + ': ' + (typeof d.gallons === 'number' ? Math.round(d.gallons).toLocaleString() + ' gal (' + d.before + ' to ' + d.after + ', rise ' + d.rise + ')' : (d.skipped || ''));
+                        });
+                        $('<div></div>').appendTo(note).css({ fontSize: '.9em', color: '#888' }).text(lines.join('; '));
+                    }
+                });
+                if (r && r.at) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginTop: '.4rem' }).text('Worked out ' + self._benchFmt.when(r.at) + ', with the scoreboard after each check and scoring.');
+            }, function (status) { body.text(status === 503 ? 'The Model Bench is not loaded.' : status === 404 ? 'This njsPC has no model parameters (an older bench).' : 'The parameters could not be loaded.'); });
         },
         // The water balance (read only): rain and evaporation lately, the concentration change, the level, the forecast's level ahead. Water changes
         // are logged under PoolMath History.
