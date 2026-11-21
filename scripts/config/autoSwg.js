@@ -1732,6 +1732,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 .text('Read only, for sanity checks. Entered: a setting. Measured: from the logs as they are. Fitted: a model\'s fit. n is how many points stand behind a value, and ± half the spread of the middle of them. '
                     + 'Nothing here changes a model or the SWG %.');
             var body = $('<div></div>').appendTo(dlg).text('Loading...');
+            var mods = $('<div></div>').appendTo(dlg).css({ marginTop: '.8rem' });
+            self._loadBenchModules(mods);
             var names = {
                 gallons: 'Volume entered', poolMathGallons: 'PoolMath volume', apparentVolumeSalt: 'Apparent volume (salt additions)', apparentVolumeStabilizer: 'Apparent volume (stabilizer additions)',
                 area: 'Surface area', meanDepth: 'Mean depth', spillMargin: 'Room before a spill', rainKPhysical: 'Rain dilution, physical', rainKInUse: 'Rain dilution in use',
@@ -1764,6 +1766,33 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 });
                 if (r && r.at) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginTop: '.4rem' }).text('Worked out ' + self._benchFmt.when(r.at) + ', with the scoreboard after each check and scoring.');
             }, function (status) { body.text(status === 503 ? 'The Model Bench is not loaded.' : status === 404 ? 'This njsPC has no model parameters (an older bench).' : 'The parameters could not be loaded.'); });
+        },
+        // The modules (njsPC's capability registry, GET /app/plugins/capabilities): every source, model and controller njsPC and the plugin registered,
+        // whether it is available and why not, and what it needs. Answered by njsPC itself, so it shows while the plugin is not loaded.
+        _loadBenchModules: function (el) {
+            var self = this;
+            el.text('Loading the modules...');
+            self._benchGet('/app/plugins/capabilities', function (r) {
+                el.empty();
+                var caps = (r && r.capabilities) || [];
+                $('<div></div>').appendTo(el).css({ fontWeight: 'bold', fontSize: '.9em', marginBottom: '.2rem' })
+                    .text('Modules: ' + caps.filter(function (c) { return c.available; }).length + ' of ' + caps.length + ' available');
+                $('<div></div>').appendTo(el).css({ fontSize: '.8em', color: '#666', marginBottom: '.3rem' })
+                    .text('Sources supply data, models turn it into projections, the bench scores the models, and SWG Assist sets the %. A module is available when the sources it needs are.');
+                var tbl = $('<table></table>').appendTo(el).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Module', 'Kind', 'From', 'Version', 'Available', 'Needs'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                caps.forEach(function (c) {
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    $('<td></td>').appendTo(tr).text(c.label || c.id).attr('title', c.id).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.kind).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.owner === 'pool-assist' ? 'Pool Assist' : c.owner).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(c.version).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.available ? 'yes' : 'no: ' + (c.reason || 'not available')).css({ padding: '.2rem .3rem', color: c.available ? '' : '#c0392b' });
+                    var needs = (c.needs || []).map(function (n) { return n.id + (n.optional ? ' (optional)' : '') + (n.met ? '' : ' - ' + (n.reason || 'missing')); });
+                    $('<td></td>').appendTo(tr).text(needs.join('; ')).css({ padding: '.2rem .3rem', color: '#666', fontSize: '.9em' });
+                });
+            }, function (status) { el.text(status === 404 ? 'This njsPC has no module list (an older build).' : 'The module list could not be loaded.'); });
         },
         // The water balance (read only): rain and evaporation lately, the concentration change, the level, the forecast's level ahead. Water changes
         // are logged under PoolMath History.
