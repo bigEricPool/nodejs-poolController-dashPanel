@@ -98,6 +98,14 @@
             line = $('<div></div>').appendTo(pnl);
             $('<div></div>').appendTo(line).checkbox({ labelText: 'Scale the Old-Test Raise by the Last Reading', binding: 'bandScaledBias' })
                 .attr('title', 'When your last FC test is more than 2 days old, the SWG runs above the maintenance % (Raise for an Old Test), so a projection that has drifted cannot leave the pool short. With this on, that raise shrinks when your last test was already high: it is full when the last test was at or below the middle of the range and none when it was at the top of it, so a long gap after a high reading does not push FC further above the range. Turn it off for the plain raise.');
+            line = $('<div></div>').appendTo(pnl);
+            $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Shadow Model', binding: 'shadowModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Shadow Model' }],
+                items: [{ val: 'off', desc: 'Off' }, { val: 'model.fc.bench', desc: 'Model Bench (main model)' }], inputAttrs: { style: { width: '13rem' } }
+            }).attr('title', 'Shadow only: at each check, SWG Assist also works out the % range control would have set with this model\'s FC now and burn in place of its own, and records it beside the % it applied. It never sets the SWG. The model\'s numbers are used only when they started from the same FC test, are under 2 hours old and are in range; otherwise the record says why. Needs the Pool Assist plugin with the Model Bench on.');
+            $('<div></div>').appendTo(line).actionButton({ text: 'Shadow Records', icon: '<i class="fas fa-user-secret"></i>' }).css({ marginLeft: '.5rem' })
+                .on('click', function (evt) { evt.preventDefault(); self._showShadow(); });
 
             line = $('<div></div>').appendTo(pnl);
             $('<div></div>').appendTo(line).valueSpinner({ canEdit: true, labelText: 'Aim Above Target as the Last Test Ages', binding: 'overshootPpmPerDay', min: 0, max: 0.5, step: 0.05, units: 'ppm per day (0 = aim at the target)', inputAttrs: { style: { width: '3.5rem' } } })
@@ -833,6 +841,8 @@
         },
         dataBind: function (obj) {
             var self = this;
+            // njsPC keeps no shadow model as ''; the pick list shows that as Off (njsPC stores 'off', not a model id, as '')
+            if (obj && typeof obj === 'object' && !obj.shadowModel) obj = $.extend({}, obj, { shadowModel: 'off' });
             dataBinder.bind(self._pnl, obj);
         },
         _checkNow: function () {
@@ -1767,6 +1777,42 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (r && r.at) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginTop: '.4rem' }).text('Worked out ' + self._benchFmt.when(r.at) + ', with the scoreboard after each check and scoring.');
             }, function (status) { body.text(status === 503 ? 'The Model Bench is not loaded.' : status === 404 ? 'This njsPC has no model parameters (an older bench).' : 'The parameters could not be loaded.'); });
         },
+        // SWG Assist's shadow model records (GET /state/autoSwg/shadow): each check's applied % beside the % the chosen model's numbers would have given,
+        // with both FC-now and burn figures, or why the model's numbers were not used. Read only.
+        _showShadow: function () {
+            var self = this;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgShadow', { width: '900px', height: 'auto', title: 'SWG Assist: Shadow Model Records',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', marginBottom: '.5rem' })
+                .text('Shadow only: nothing here set the SWG. Applied is the % SWG Assist worked out with its own projection; Shadow is what range control would have set with the model\'s FC now and burn. Newest first, the last 30 days.');
+            var body = $('<div></div>').appendTo(dlg).text('Loading...');
+            var n2 = self._benchFmt.n2;
+            self._benchGet('/state/autoSwg/shadow?days=30', function (r) {
+                body.empty();
+                var recs = ((r && r.records) || []).slice().reverse();
+                var used = recs.filter(function (x) { return typeof x.pct === 'number'; });
+                var diffs = used.map(function (x) { return Math.abs(x.pct - x.appliedPct); });
+                var mean = diffs.length ? diffs.reduce(function (a, b) { return a + b; }, 0) / diffs.length : undefined;
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', fontSize: '.9em', marginBottom: '.3rem' })
+                    .text('Model now: ' + (r && r.model ? r.model : 'off') + '. ' + recs.length + ' checks, ' + used.length + ' with the model\'s numbers'
+                        + (typeof mean === 'number' ? ', the shadow % ' + mean.toFixed(1) + ' points from the applied % on average' : '') + '.');
+                if (!recs.length) { $('<div></div>').appendTo(body).text('No records yet. Choose a Shadow Model and save; a record is written at each check.'); return; }
+                var tbl = $('<table></table>').appendTo(body).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Check', 'Applied', 'Shadow', 'FC now (own / model)', 'Burn ppm/day (own / model)', 'Model run', 'Note'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                recs.forEach(function (x) {
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    var td = function (t, css) { return $('<td></td>').appendTo(tr).text(t).css($.extend({ padding: '.2rem .3rem', whiteSpace: 'nowrap' }, css || {})); };
+                    td(self._benchFmt.when(x.at));
+                    td(typeof x.appliedPct === 'number' ? x.appliedPct + '%' + (x.appliedMode ? ' (' + x.appliedMode + ')' : '') : '--');
+                    td(typeof x.pct === 'number' ? x.pct + '%' + (x.mode ? ' (' + x.mode + ')' : '') : '--', { fontWeight: typeof x.pct === 'number' && x.pct !== x.appliedPct ? 'bold' : '' });
+                    td(n2(x.builtInFcNow) + ' / ' + n2(x.fcNow));
+                    td(n2(x.builtInBurnPerDay) + ' / ' + n2(x.burnPerDay));
+                    td(x.run ? self._benchFmt.when(x.run) + (x.basis ? ' ' + x.basis : '') : '');
+                    td(x.fallback ? 'not used: ' + x.fallback : '', { whiteSpace: 'normal', color: '#c0392b' });
+                });
+            }, function (status) { body.text(status === 404 ? 'This njsPC has no shadow model (an older build).' : 'The shadow records could not be loaded.'); });
+        },
         // The modules (njsPC's capability registry, GET /app/plugins/capabilities): every source, model and controller njsPC and the plugin registered,
         // whether it is available and why not, and what it needs. Answered by njsPC itself, so it shows while the plugin is not loaded.
         _loadBenchModules: function (el) {
@@ -2628,7 +2674,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         // What kind of row a combined-history entry is, and its main value as shown in the dialog.
         // The settings a SETTINGS row changed, as readable text ("Target FC 9 -> 10; ...").
         _settingsChangeText: function (e) {
-            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
+            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', shadowModel: 'Shadow Model', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
             var fmt = function (v) { return typeof v === 'boolean' ? (v ? 'on' : 'off') : (v === undefined || v === null || v === '' ? '(none)' : String(v)); };
             return (e.changes || []).map(function (c) {
                 var name = labels[c.setting] || c.setting;
