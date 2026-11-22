@@ -1615,6 +1615,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Projections Chart', icon: '<i class="fas fa-chart-line"></i>' })
                 .attr('title', 'Each model\'s projected FC against the FC tests.')
                 .on('click', function () { self._showBenchChart(); });
+            $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Compare Models', icon: '<i class="fas fa-scale-balanced"></i>' })
+                .attr('title', 'Every model on the same tests against the main model, and what each single setting is worth (the pairs of models that differ in only that).')
+                .on('click', function () { self._showBenchCompare(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'CYA Path', icon: '<i class="fas fa-chart-area"></i>' })
                 .attr('title', 'The CYA the bench assumes between tests: the path, the tests and how it took them, the stabilizer additions, the rain dilution.')
                 .on('click', function () { self._showBenchCya(); });
@@ -1941,6 +1944,89 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             };
             build(self._elBenchLive, false);
             build(self._elBenchReplay, true);
+        },
+        // The comparisons between models (the scoreboard's `comparisons`, AutoSwgBenchCompare.ts in the plugin): every current model on the same tests
+        // against the main model, and each pair of models that differ in one setting on the tests both have. Live rows or replay rows.
+        _benchVerdicts: {
+            better: ['better', '#2a7'], worse: ['worse', '#c0392b'], same: ['no real difference', '#888'], unclear: ['can\'t tell yet', ''], few: ['too few tests', '#999']
+        },
+        _showBenchCompare: function () {
+            var self = this, f = self._benchFmt;
+            var b = self._bench || {}, cmp = b.comparisons;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchCompare', { width: '920px', height: 'auto', title: 'Model Bench: Compare Models',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            if (!cmp) { $('<div></div>').appendTo(dlg).text(b.variants ? 'This Pool Assist plugin has no model comparisons (an older build).' : 'Open the Model Bench first so the scoreboard is loaded.'); return; }
+            var vd = cmp.verdict || {};
+            var lbl = {};
+            (b.variants || []).forEach(function (v) { lbl[v.id] = v.label || v.id; });
+            var name = function (id) { return lbl[id] || id; };
+            var verdictCell = function (td, p) {
+                var x = self._benchVerdicts[p && p.verdict] || ['--', ''];
+                td.text(x[0]).css({ color: x[1], fontWeight: p && (p.verdict === 'better' || p.verdict === 'worse') ? 'bold' : '' });
+            };
+            var diffText = function (p) { return p && typeof p.meanDiff === 'number' ? f.signed(p.meanDiff) + ' ± ' + f.n2(p.se) : '--'; };
+            var line = $('<div></div>').appendTo(dlg).css({ marginBottom: '.4rem' });
+            $('<label></label>').appendTo(line).text('Rows ').css({ marginRight: '.3rem' });
+            var sel = $('<select></select>').appendTo(line);
+            [['replay', 'Replay rows (worked out over the past)'], ['live', 'Live rows (scored as the tests came in)']].forEach(function (o) { $('<option></option>').attr('value', o[0]).text(o[1]).appendTo(sel); });
+            var liveN = cmp.live && cmp.live.sameTests ? cmp.live.sameTests.n : 0;
+            sel.val(liveN >= (vd.minN || 8) ? 'live' : 'replay');
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.8em', color: '#666', marginBottom: '.5rem' })
+                .text('At the next test, with the weather that happened; flagged pairs left out. Difference: the mean difference in absolute miss (ppm) on the same tests, ± its standard error; negative: misses less. '
+                    + 'Better or worse: it came out that way in at least ' + Math.round((vd.p || 0.9) * 100) + '% of the resamples, from ' + (vd.minN || 8) + ' tests on. No real difference: even the far end (the difference plus two standard errors) is under 0.05 ppm, a tenth of a test step.');
+            var body = $('<div></div>').appendTo(dlg).css({ maxHeight: '32rem', overflowY: 'auto' });
+            var table = function (cols) {
+                var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.4rem' }).appendTo(body);
+                var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
+                cols.forEach(function (c) { $('<th></th>').text(c[0]).css({ textAlign: c[1], padding: '.2rem .4rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); });
+                return $('<tbody></tbody>').appendTo(tbl);
+            };
+            var td = function (tr, t, align) { return $('<td></td>').appendTo(tr).text(t).css({ textAlign: align || 'right', padding: '.2rem .4rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }); };
+            var render = function () {
+                body.empty();
+                var c = cmp[sel.val()] || {}, st = c.sameTests || { rows: [], left: [] };
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.2rem 0' }).text('Every model on the same tests');
+                $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
+                    .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + name(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
+                        : 'No tests in common' + (st.note ? ': ' + st.note : '') + '.');
+                if (st.rows && st.rows.length) {
+                    var tb = table([['Model', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['MAE per day', 'right'], ['vs main', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                    st.rows.forEach(function (r) {
+                        var tr = $('<tr></tr>').appendTo(tb);
+                        var isMain = r.id === b.main;
+                        if (isMain) tr.css({ background: 'rgba(128,128,128,.12)', fontWeight: 'bold' });
+                        td(tr, '', 'left').css({ whiteSpace: 'normal', minWidth: '14rem' }).append($('<div></div>').text(name(r.id) + (isMain ? ' (main)' : '')))
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(r.id + ' v' + r.version));
+                        td(tr, f.n2(r.mae)); td(tr, f.signed(r.bias)); td(tr, f.n2(r.maePerDay));
+                        td(tr, isMain ? '' : diffText(r.vsMain));
+                        td(tr, isMain || !r.vsMain || typeof r.vsMain.pBetter !== 'number' ? '' : Math.round(r.vsMain.pBetter * 100) + '%');
+                        if (isMain) td(tr, '', 'left'); else verdictCell(td(tr, '', 'left'), r.vsMain);
+                    });
+                }
+                if (st.left && st.left.length) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginBottom: '.6rem' })
+                    .text('Left out: ' + st.left.map(function (l) { return name(l.id) + ' (' + l.why + ')'; }).join('; ') + '.');
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.6rem 0 .2rem 0' }).text('One setting at a time');
+                $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
+                    .text('Each pair of models that differ in only one setting, on the tests both have: what that setting is worth. The base is the one nearer the main model.');
+                var oc = c.oneChange || [];
+                if (!oc.length) { $('<div></div>').appendTo(body).css({ fontStyle: 'italic', color: '#888' }).text('No such pairs among the current models.'); return; }
+                var tb2 = table([['Setting', 'left'], ['Change', 'left'], ['From', 'left'], ['Tests', 'right'], ['MAE before / after', 'right'], ['Difference', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                var lastGroup;
+                oc.forEach(function (p) {
+                    var tr = $('<tr></tr>').appendTo(tb2);
+                    td(tr, p.group !== lastGroup ? p.groupLabel : '', 'left').css({ fontWeight: 'bold' });
+                    lastGroup = p.group;
+                    td(tr, p.change.text, 'left').css({ whiteSpace: 'normal' });
+                    td(tr, name(p.base.id), 'left').css({ whiteSpace: 'normal', fontSize: '.9em', color: '#666' }).attr('title', p.base.id + ' v' + p.base.version + ' -> ' + p.other.id + ' v' + p.other.version);
+                    td(tr, String(p.paired.n));
+                    td(tr, f.n2(p.base.mae) + ' / ' + f.n2(p.other.mae));
+                    td(tr, diffText(p.paired));
+                    td(tr, typeof p.paired.pBetter === 'number' ? Math.round(p.paired.pBetter * 100) + '%' : '');
+                    verdictCell(td(tr, '', 'left'), p.paired);
+                });
+            };
+            sel.on('change', render);
+            render();
         },
         // One model's block: its band by gap length and its last ten live misses.
         _showBenchVariant: function (v, blk, replay) {
