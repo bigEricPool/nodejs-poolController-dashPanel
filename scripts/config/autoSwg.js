@@ -1691,6 +1691,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var missing = [];
                     if (c.weatherSource === false) missing.push('weather');
                     if (c.waterTempSource === false) missing.push('water temperature');
+                    if (c.solarTempSource === false) missing.push('solar sensor');
                     if (c.pumpSource === false) missing.push('pump');
                     self._elBenchCoverage.text('Inputs over the last 14 days (' + c.hours + ' h): sun ' + f.pct(c.sun) + ', SWG output from its log ' + f.pct(c.genLog) + ' (any source ' + f.pct(c.genAny) + '), water temperature ' + f.pct(c.temp) + ', pump ' + f.pct(c.pump) + '.'
                         + (missing.length ? ' Not connected: ' + missing.join(', ') + '; the models that need them report the input as missing.' : '')
@@ -2059,7 +2060,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _benchDescribe: function (v) {
             if (v.kind === 'live') return 'SWG Assist\'s own projection, as it stood just before each test.';
             if (v.kind === 'plain') return 'A flat burn: the average of the last ' + (v.windowDays || 14) + ' days of FC intervals.';
-            var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness' }[v.sun] || v.sun;
+            var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness', solarTemp: 'the solar sensor warmth over the air (the sun on the roof, measured at the pool)' }[v.sun] || v.sun;
             return 'Burn = a x ' + (v.fcTerm === 'none' ? '' : (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ') + sun + (v.temp ? ' x a water-temperature factor' : '') + ' + b' + (v.rainWash ? ' + a rain wash-in term' : '') + (v.ph ? ' + c x (pH - 7.8), pH the last test' : '')
                 + '; fitted on the last ' + (v.fitDays || 30) + ' days (ridge ' + (typeof v.ridge === 'number' ? v.ridge : 0.5) + ')' + (v.fcTerm === 'none' ? '; no CYA term' : '; CYA ' + (v.cya === 'path' ? 'on the path between tests' : 'held at the last test'))
                 + '; FC inside the gap ' + (v.fcPath === 'held' ? 'held at the start reading' : 'following the model') + '.';
@@ -2657,7 +2658,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var x = {};
             if (v.kind === 'plain') x.windowDays = field('Average over', num(v.windowDays), 'days (1 to 60)');
             if (v.kind === 'model') {
-                x.sun = field('Sun term', select([['pool', 'Pool sun (on the water)'], ['station', 'Station sun'], ['poolHourHigh', 'Pool sun from the hour highs'], ['clearPool', 'Clear-sky pool sun x clearness'], ['none', 'No sun term']], v.sun || 'pool'));
+                x.sun = field('Sun term', select([['pool', 'Pool sun (on the water)'], ['station', 'Station sun'], ['poolHourHigh', 'Pool sun from the hour highs'], ['clearPool', 'Clear-sky pool sun x clearness'], ['solarTemp', 'Solar sensor warmth over the air'], ['none', 'No sun term']], v.sun || 'pool'));
                 x.fcTerm = field('Burn scales with', select([['fcCya', 'FC/CYA'], ['fc', 'FC alone'], ['none', 'Nothing (sun alone)']], v.fcTerm || 'fcCya'));
                 x.cya = field('CYA', select([['path', 'The path between tests'], ['held', 'Held at the last test']], v.cya || 'held'));
                 x.fcPath = field('FC inside the gap', select([['model', 'Follows the model'], ['held', 'Held at the start reading']], v.fcPath || 'model'));
