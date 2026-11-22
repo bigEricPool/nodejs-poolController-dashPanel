@@ -1600,6 +1600,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 sel.on('change', function () { self._renderBenchTables(); });
                 return sel;
             };
+            var pickLine = $('<div></div>').appendTo(pnl).css({ margin: '.6rem 0 .2rem 0', fontSize: '.9em' });
+            self._benchPickBox(pickLine, function () { self._renderBenchTables(); });
+            $('<span></span>').appendTo(pickLine).css({ fontSize: '.85em', color: '#888', marginLeft: '.5rem' }).text('the letters of the models to show, e.g. a c f; blank: all');
             self._selBenchLive = pick('Live rows', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             self._selBenchReplay = pick('Replay rows', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
@@ -1895,7 +1898,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var build = function (target, replay) {
                 target.empty();
                 var rows = vs.map(function (v) { return { v: v, blk: pickBlock(v, replay) || { n: 0 } }; })
-                    .filter(function (x) { return !(replay && x.v.kind === 'live'); });
+                    .filter(function (x) { return !(replay && x.v.kind === 'live') && self._benchShown(x.v.id); });
                 // the live projection first, then the narrowest band; models with no scores yet, then retired ones, last
                 rows.sort(function (a, c) {
                     var ka = a.v.retired ? 3 : a.v.kind === 'live' ? 0 : a.blk.n > 0 ? 1 : 2, kc = c.v.retired ? 3 : c.v.kind === 'live' ? 0 : c.blk.n > 0 ? 1 : 2;
@@ -1932,7 +1935,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     cells.forEach(function (val, i) {
                         var td = $('<td></td>').css({ textAlign: cols[i][1], padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr);
                         // the model: its label, and its id and version in small type under it (keeps the column narrow)
-                        if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').text(v.label || v.id))
+                        if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
                             .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
                         else td.text(val);
                         if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
@@ -1961,6 +1964,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var lbl = {};
             (b.variants || []).forEach(function (v) { lbl[v.id] = v.label || v.id; });
             var name = function (id) { return lbl[id] || id; };
+            var tagged = function (id) { var t = self._benchTagOf(id); return (t ? t + ': ' : '') + name(id); };
             var verdictCell = function (td, p) {
                 var x = self._benchVerdicts[p && p.verdict] || ['--', ''];
                 td.text(x[0]).css({ color: x[1], fontWeight: p && (p.verdict === 'better' || p.verdict === 'worse') ? 'bold' : '' });
@@ -1972,6 +1976,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             [['replay', 'Replay rows (worked out over the past)'], ['live', 'Live rows (scored as the tests came in)']].forEach(function (o) { $('<option></option>').attr('value', o[0]).text(o[1]).appendTo(sel); });
             var liveN = cmp.live && cmp.live.sameTests ? cmp.live.sameTests.n : 0;
             sel.val(liveN >= (vd.minN || 8) ? 'live' : 'replay');
+            self._benchPickBox($('<span></span>').appendTo(line).css({ marginLeft: '1rem' }), function () { render(); });
+            $('<span></span>').appendTo(line).css({ fontSize: '.85em', color: '#888', marginLeft: '.4rem' }).text('the main model is always shown; a pair is shown when both are picked');
             $('<div></div>').appendTo(dlg).css({ fontSize: '.8em', color: '#666', marginBottom: '.5rem' })
                 .text('At the next test, with the weather that happened; flagged pairs left out. Difference: the mean difference in absolute miss (ppm) on the same tests, ± its standard error; negative: misses less. '
                     + 'Better or worse: it came out that way in at least ' + Math.round((vd.p || 0.9) * 100) + '% of the resamples, from ' + (vd.minN || 8) + ' tests on. No real difference: even the far end (the difference plus two standard errors) is under 0.05 ppm, a tenth of a test step.');
@@ -1988,15 +1994,16 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var c = cmp[sel.val()] || {}, st = c.sameTests || { rows: [], left: [] };
                 $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.2rem 0' }).text('Every model on the same tests');
                 $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
-                    .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + name(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
+                    .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + tagged(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
                         : 'No tests in common' + (st.note ? ': ' + st.note : '') + '.');
                 if (st.rows && st.rows.length) {
                     var tb = table([['Model', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['MAE per day', 'right'], ['vs main', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
                     st.rows.forEach(function (r) {
-                        var tr = $('<tr></tr>').appendTo(tb);
                         var isMain = r.id === b.main;
+                        if (!isMain && !self._benchShown(r.id)) return;
+                        var tr = $('<tr></tr>').appendTo(tb);
                         if (isMain) tr.css({ background: 'rgba(128,128,128,.12)', fontWeight: 'bold' });
-                        td(tr, '', 'left').css({ whiteSpace: 'normal', minWidth: '14rem' }).append($('<div></div>').text(name(r.id) + (isMain ? ' (main)' : '')))
+                        td(tr, '', 'left').css({ whiteSpace: 'normal', minWidth: '14rem' }).append($('<div></div>').append(self._benchBadge(self._benchTagOf(r.id))).append($('<span></span>').text(name(r.id) + (isMain ? ' (main)' : ''))))
                             .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(r.id + ' v' + r.version));
                         td(tr, f.n2(r.mae)); td(tr, f.signed(r.bias)); td(tr, f.n2(r.maePerDay));
                         td(tr, isMain ? '' : diffText(r.vsMain));
@@ -2005,19 +2012,20 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     });
                 }
                 if (st.left && st.left.length) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginBottom: '.6rem' })
-                    .text('Left out: ' + st.left.map(function (l) { return name(l.id) + ' (' + l.why + ')'; }).join('; ') + '.');
+                    .text('Left out: ' + st.left.filter(function (l) { return self._benchShown(l.id); }).map(function (l) { return tagged(l.id) + ' (' + l.why + ')'; }).join('; ') + '.');
                 $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.6rem 0 .2rem 0' }).text('One setting at a time');
                 $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
                     .text('Each pair of models that differ in only one setting, on the tests both have: what that setting is worth. The base is the one nearer the main model.');
-                var oc = c.oneChange || [];
-                if (!oc.length) { $('<div></div>').appendTo(body).css({ fontStyle: 'italic', color: '#888' }).text('No such pairs among the current models.'); return; }
-                var tb2 = table([['Setting', 'left'], ['Change', 'left'], ['From', 'left'], ['Tests', 'right'], ['MAE before / after', 'right'], ['Difference', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                var oc = (c.oneChange || []).filter(function (p) { return self._benchShown(p.base.id) && self._benchShown(p.other.id); });
+                if (!oc.length) { $('<div></div>').appendTo(body).css({ fontStyle: 'italic', color: '#888' }).text(self._benchPicked() ? 'No such pairs among the models picked.' : 'No such pairs among the current models.'); return; }
+                var tb2 = table([['Setting', 'left'], ['Change', 'left'], ['Models', 'left'], ['From', 'left'], ['Tests', 'right'], ['MAE before / after', 'right'], ['Difference', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
                 var lastGroup;
                 oc.forEach(function (p) {
                     var tr = $('<tr></tr>').appendTo(tb2);
                     td(tr, p.group !== lastGroup ? p.groupLabel : '', 'left').css({ fontWeight: 'bold' });
                     lastGroup = p.group;
                     td(tr, p.change.text, 'left').css({ whiteSpace: 'normal' });
+                    td(tr, '', 'left').append(self._benchBadge(self._benchTagOf(p.base.id))).append($('<span></span>').text('to ').css({ marginRight: '.3rem' })).append(self._benchBadge(self._benchTagOf(p.other.id)));
                     td(tr, name(p.base.id), 'left').css({ whiteSpace: 'normal', fontSize: '.9em', color: '#666' }).attr('title', p.base.id + ' v' + p.base.version + ' -> ' + p.other.id + ' v' + p.other.version);
                     td(tr, String(p.paired.n));
                     td(tr, f.n2(p.base.mae) + ' / ' + f.n2(p.other.mae));
@@ -2032,7 +2040,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         // One model's block: its band by gap length and its last ten live misses.
         _showBenchVariant: function (v, blk, replay) {
             var self = this, f = self._benchFmt;
-            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchVariant', { width: '640px', height: 'auto', title: (v.label || v.id) + ' (v' + v.version + ')',
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchVariant', { width: '640px', height: 'auto', title: (v.tag ? v.tag + ': ' : '') + (v.label || v.id) + ' (v' + v.version + ')',
                 buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
             var wrap = $('<div></div>').css({ maxHeight: '28rem', overflowY: 'auto', padding: '.25rem' }).appendTo(dlg);
             $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', paddingBottom: '.4rem' }).text(self._benchDescribe(v));
@@ -2092,6 +2100,34 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         },
         _benchPalette: ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#393b79', '#ad494a', '#637939', '#843c39'],
         _benchEsc: function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+        // Each model's one-character tag (a, b, ...): the bench gives it once and never changes it or gives it again. Shown before the model's name,
+        // and typed in a Models box to show only those models (the box is shared by the bench tables, the chart and Compare Models).
+        _benchTagOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v && v.tag ? v.tag : '';
+        },
+        _benchBadge: function (tag) {
+            return $('<span></span>').text(tag || '-').attr('title', tag ? 'Model ' + tag : 'No tag (an older Pool Assist plugin)')
+                .css({ display: 'inline-block', minWidth: '1.4em', textAlign: 'center', fontFamily: 'monospace', fontWeight: 'bold', border: '1px solid #888', borderRadius: '.25rem', padding: '0 .15em', marginRight: '.35rem' });
+        },
+        // the tags typed in the Models box, in any order, with or without spaces or commas (a and A are different models); null: every model
+        _benchPicked: function () {
+            var s = (this._benchPick || '').replace(/[^A-Za-z0-9]/g, '');
+            if (!s) return null;
+            var o = {};
+            s.split('').forEach(function (c) { o[c] = true; });
+            return o;
+        },
+        _benchShown: function (id) { var p = this._benchPicked(); return !p || !!p[this._benchTagOf(id)]; },
+        _benchPickBox: function (parent, onChange) {
+            var self = this;
+            var s = $('<span></span>').appendTo(parent).css({ whiteSpace: 'nowrap' });
+            $('<span></span>').text('Models ').appendTo(s);
+            var x = $('<input type="text" maxlength="80" placeholder="all">').appendTo(s).val(self._benchPick || '').css({ width: '8rem', fontFamily: 'monospace' })
+                .attr('title', 'The letters of the models to show, e.g. a c f or acf. Blank: every model.');
+            x.on('input', function () { self._benchPick = x.val(); onChange(); });
+            return x;
+        },
         // Each model's projections against the FC tests (GET /state/autoSwg/bench/scores?days=), with the misses below.
         _showBenchChart: function () {
             var self = this, f = self._benchFmt;
@@ -2111,6 +2147,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var selRows = sel('Rows', [['live', 'Live'], ['replay', 'Replay']], self._benchChartRows || 'live');
             var selHorizon = sel('Horizon', [['next', 'Next test'], ['skip', 'Skip one test']], 'next');
             var selMode = sel('Mode', [['nowcast', 'Nowcast (the weather that happened)'], ['forecast', 'Forecast (what was known at the check)']], 'nowcast');
+            self._benchPickBox(bar, function () { draw(); });
             var chart = $('<div></div>').appendTo(wrap);
             var legend = $('<div></div>').appendTo(wrap).css({ display: 'flex', flexWrap: 'wrap', gap: '.3rem .9rem', fontSize: '.85em', margin: '.3rem 0' });
             $('<div></div>').appendTo(wrap).css({ fontSize: '.8em', color: '#888' })
@@ -2124,12 +2161,15 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 rows.forEach(function (r) {
                     if (!!r.replay !== useReplay || r.horizon !== horizon) return;
                     if (r.mode !== (r.id === 'live' ? 'live' : mode)) return;
+                    if (!self._benchShown(r.id)) return;
                     var k = r.id + '|' + r.v;
                     if (!series[k]) { series[k] = []; order.push(k); }
                     series[k].push(r);
                     tests[r.t] = r.test;
                 });
-                order.sort(function (a, c) { return (a.indexOf('live|') === 0 ? -1 : 0) - (c.indexOf('live|') === 0 ? -1 : 0) || (a < c ? -1 : a > c ? 1 : 0); });
+                // by tag, then version (the live projection is a, first)
+                var tagKey = function (k) { var t = self._benchTagOf(k.split('|')[0]), i = t ? 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.indexOf(t) : -1; return i < 0 ? 999 : i; };
+                order.sort(function (a, c) { return (a.indexOf('live|') === 0 ? -1 : 0) - (c.indexOf('live|') === 0 ? -1 : 0) || tagKey(a) - tagKey(c) || (a < c ? -1 : a > c ? 1 : 0); });
                 var colors = {};
                 order.forEach(function (k, i) { colors[k] = self._benchPalette[i % self._benchPalette.length]; });
                 legend.empty();
@@ -2138,6 +2178,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var item = $('<span></span>').appendTo(legend).css({ cursor: 'pointer', opacity: hidden[k] ? 0.35 : 1, whiteSpace: 'nowrap' })
                         .attr('title', v ? (v.label || v.id) : k);
                     $('<span></span>').appendTo(item).css({ display: 'inline-block', width: '.8rem', height: '.8rem', background: colors[k], borderRadius: '.15rem', marginRight: '.3rem', verticalAlign: 'middle' });
+                    item.append(self._benchBadge(self._benchTagOf(id[0])).css({ marginRight: '.2rem' }));
                     $('<span></span>').appendTo(item).text(id[0] + ' v' + id[1] + ' (' + series[k].length + ')');
                     item.on('click', function () { hidden[k] = !hidden[k]; draw(); });
                 });
@@ -2186,7 +2227,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 // each model: a thin line through its projections, a dot at each, and its misses below
                 shown.forEach(function (k) {
                     var c = colors[k], pts = series[k].slice().sort(function (a, b2) { return a.t - b2.t; });
-                    var name = self._benchEsc(k.replace('|', ' v'));
+                    var tg = self._benchTagOf(k.split('|')[0]);
+                    var name = self._benchEsc((tg ? tg + ': ' : '') + k.replace('|', ' v'));
                     s.push('<polyline fill="none" stroke="' + c + '" stroke-opacity="0.45" stroke-width="1" points="' + pts.map(function (r) { return px(r.t).toFixed(1) + ',' + py(r.proj).toFixed(1); }).join(' ') + '"></polyline>');
                     pts.forEach(function (r) {
                         var fl = self._benchRowFlags(r);
@@ -2506,7 +2548,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 vs.forEach(function (v) {
                     var tr = $('<tr></tr>').appendTo(tb);
                     if (v.retired) tr.css({ color: '#999' });
-                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).text(v.id + (v.retired ? ' (retired)' : ''))).append($('<div></div>').text(v.label || ''));
+                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).append(self._benchBadge(v.tag)).append($('<span></span>').text(v.id + (v.retired ? ' (retired)' : '')))).append($('<div></div>').text(v.label || ''));
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', textAlign: 'right' }).text('v' + v.version);
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd' }).text(self._benchDescribe(v));
                     var act = $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' });
