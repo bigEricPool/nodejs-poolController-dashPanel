@@ -1936,7 +1936,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         var td = $('<td></td>').css({ textAlign: cols[i][1], padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr);
                         // the model: its label, and its id and version in small type under it (keeps the column narrow)
                         if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
-                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
                         else td.text(val);
                         if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
                     });
@@ -2102,6 +2102,11 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _benchEsc: function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
         // Each model's one-character tag (a, b, ...): the bench gives it once and never changes it or gives it again. Shown before the model's name,
         // and typed in a Models box to show only those models (the box is shared by the bench tables, the chart and Compare Models).
+        // the model's short name (the scoreboard's, made from what it does unless it has its own); the id with an older plugin
+        _benchShortOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v && v.short ? v.short : id;
+        },
         _benchTagOf: function (id) {
             var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
             return v && v.tag ? v.tag : '';
@@ -2176,10 +2181,10 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 order.forEach(function (k) {
                     var v = vsById[k], id = k.split('|');
                     var item = $('<span></span>').appendTo(legend).css({ cursor: 'pointer', opacity: hidden[k] ? 0.35 : 1, whiteSpace: 'nowrap' })
-                        .attr('title', v ? (v.label || v.id) : k);
+                        .attr('title', v ? (v.label || v.id) + ' (' + v.id + ')' : k);
                     $('<span></span>').appendTo(item).css({ display: 'inline-block', width: '.8rem', height: '.8rem', background: colors[k], borderRadius: '.15rem', marginRight: '.3rem', verticalAlign: 'middle' });
                     item.append(self._benchBadge(self._benchTagOf(id[0])).css({ marginRight: '.2rem' }));
-                    $('<span></span>').appendTo(item).text(id[0] + ' v' + id[1] + ' (' + series[k].length + ')');
+                    $('<span></span>').appendTo(item).text(self._benchShortOf(id[0]) + ' v' + id[1] + ' (' + series[k].length + ')');
                     item.on('click', function () { hidden[k] = !hidden[k]; draw(); });
                 });
                 var tKeys = Object.keys(tests).map(Number).sort(function (a, c) { return a - c; });
@@ -2228,7 +2233,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 shown.forEach(function (k) {
                     var c = colors[k], pts = series[k].slice().sort(function (a, b2) { return a.t - b2.t; });
                     var tg = self._benchTagOf(k.split('|')[0]);
-                    var name = self._benchEsc((tg ? tg + ': ' : '') + k.replace('|', ' v'));
+                    var name = self._benchEsc((tg ? tg + ': ' : '') + self._benchShortOf(k.split('|')[0]) + ' v' + k.split('|')[1]);
                     s.push('<polyline fill="none" stroke="' + c + '" stroke-opacity="0.45" stroke-width="1" points="' + pts.map(function (r) { return px(r.t).toFixed(1) + ',' + py(r.proj).toFixed(1); }).join(' ') + '"></polyline>');
                     pts.forEach(function (r) {
                         var fl = self._benchRowFlags(r);
@@ -2697,6 +2702,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             for (var k = 2; all.some(function (x) { return x.id === newId; }); k++) newId = v.id + '-copy' + k;
             var fId = field('Name (id)', $('<input type="text" maxlength="40">').val(copy ? newId : v.id).prop('disabled', !copy).css({ width: '14rem' }), copy ? 'letters, digits, . _ -' : '');
             var fLabel = field('Label', $('<input type="text" maxlength="80">').val((copy ? 'Copy of ' : '') + (v.label || '')).css({ width: '20rem' }));
+            var made = self._bench && self._bench.variants ? (self._bench.variants.find(function (y) { return y.id === v.id; }) || {}).short : '';
+            var fShort = field('Short name', $('<input type="text" maxlength="24">').val(copy ? '' : (v.short || '')).attr('placeholder', made && !v.short ? made : 'made from the settings').css({ width: '12rem' }), 'for lists and legends; blank: made from the settings');
             var x = {};
             if (v.kind === 'plain') x.windowDays = field('Average over', num(v.windowDays), 'days (1 to 60)');
             if (v.kind === 'model') {
@@ -2716,6 +2723,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 .text(copy ? 'The copy starts at version 1 and is fitted from the next check. Replay scores it over the past.' : 'If this changes how the model works it becomes version ' + (v.version + 1) + '; the scores of version ' + v.version + ' are kept and scored apart.');
             var save = function (dlgEl) {
                 var nv = { id: copy ? String(fId.val()).trim() : v.id, kind: v.kind, label: String(fLabel.val()).trim() };
+                if (String(fShort.val()).trim()) nv.short = String(fShort.val()).trim();
                 if (!/^[A-Za-z0-9._-]{1,40}$/.test(nv.id)) { err.text('The name may use letters, digits, dot, dash and underscore (up to 40).').show(); return; }
                 if (copy && all.some(function (y) { return y.id === nv.id; })) { err.text('A model named ' + nv.id + ' already exists.').show(); return; }
                 if (!copy && v.retired) nv.retired = true;
