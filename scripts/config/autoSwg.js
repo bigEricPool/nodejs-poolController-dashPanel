@@ -106,6 +106,24 @@
             }).attr('title', 'Shadow only: at each check, SWG Assist also works out the % range control would have set with this model\'s FC now and burn in place of its own, and records it beside the % it applied. It never sets the SWG. The model\'s numbers are used only when they started from the same FC test, are under 2 hours old and are in range; otherwise the record says why. Needs the Pool Assist plugin with the Model Bench on.');
             $('<div></div>').appendTo(line).actionButton({ text: 'Shadow Records', icon: '<i class="fas fa-user-secret"></i>' }).css({ marginLeft: '.5rem' })
                 .on('click', function (evt) { evt.preventDefault(); self._showShadow(); });
+            // The active model: SWG Assist keeps deciding (range control, the target, Away protection, the storm response), and this model gives it the FC now
+            // and the burn it decides from. The list fills in from the Model Bench.
+            line = $('<div></div>').appendTo(pnl);
+            self._plActive = $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Active Model', binding: 'activeModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Active Model' }],
+                items: [{ val: 'off', desc: 'Off (the built-in calculation)' }], inputAttrs: { style: { width: '17rem' } }
+            }).attr('title', 'The model SWG Assist takes its FC now and burn from, in place of its built-in calculation. SWG Assist still decides the % (range control, the target, Away protection, the storm response) and applies it; only the numbers it decides from change. At each check the model works them out then, from the newest test. They are used only when they start from that test, come back within a minute, are in range and are within 3 ppm (FC) and the larger of 1.5 ppm/day or the built-in burn (burn) of the built-in calculation; otherwise the Backup Model is asked, then the built-in calculation is used. Choosing a version (pinned) keeps it from moving on when the bench changes the model; the plain choice follows its new versions. Needs the Pool Assist plugin with the Model Bench on. Each check says which one drove it.');
+            $('<div></div>').appendTo(line).actionButton({ text: 'Back to Built-in', icon: '<i class="fas fa-undo"></i>' }).css({ marginLeft: '.5rem' })
+                .attr('title', 'Turn the active model off now: from the next check SWG Assist uses its built-in calculation again.')
+                .on('click', function (evt) { evt.preventDefault(); self._backToBuiltIn(); });
+            line = $('<div></div>').appendTo(pnl);
+            self._plBackup = $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Backup Model', binding: 'backupModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Backup Model' }],
+                items: [{ val: 'off', desc: 'None (straight to the built-in calculation)' }, { val: 'model.fc.bench:live', desc: 'a: the bench\'s copy of SWG Assist\'s calculation' }], inputAttrs: { style: { width: '17rem' } }
+            }).attr('title', 'Asked, the same way, when the Active Model\'s numbers cannot be used. Model a, the bench\'s copy of the built-in calculation, is the default. When it cannot be used either, the built-in calculation is.');
+            self._loadModelChoices();
 
             line = $('<div></div>').appendTo(pnl);
             $('<div></div>').appendTo(line).valueSpinner({ canEdit: true, labelText: 'Aim Above Target as the Last Test Ages', binding: 'overshootPpmPerDay', min: 0, max: 0.5, step: 0.05, units: 'ppm per day (0 = aim at the target)', inputAttrs: { style: { width: '3.5rem' } } })
@@ -432,6 +450,7 @@
             self._elAvgConsumption = $('<div></div>').appendTo(results);
             self._elAvgWindow = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666' });
             self._elProjectedFc = $('<div></div>').appendTo(results);
+            self._elControl = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666' }).hide();
             self._elRationaleHeader = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666', marginTop: '.4rem' }).hide();
             self._elRationale = $('<ul></ul>').appendTo(results).css({ fontSize: '.85em', color: '#666' });
             var resultsBtnPnl = $('<div class="picBtnPanel btn-panel"></div>').appendTo(results);
@@ -841,8 +860,16 @@
         },
         dataBind: function (obj) {
             var self = this;
-            // njsPC keeps no shadow model as ''; the pick list shows that as Off (njsPC stores 'off', not a model id, as '')
-            if (obj && typeof obj === 'object' && !obj.shadowModel) obj = $.extend({}, obj, { shadowModel: 'off' });
+            // njsPC keeps no shadow model as ''; the pick list shows that as Off (njsPC stores 'off', not a model id, as ''). The same for the active and backup models.
+            if (obj && typeof obj === 'object') {
+                var off = {};
+                ['shadowModel', 'activeModel', 'backupModel'].forEach(function (k) { if (k in obj && !obj[k]) off[k] = 'off'; });
+                if (!obj.shadowModel) off.shadowModel = 'off';
+                obj = $.extend({}, obj, off);
+                self._boundModels = { activeModel: obj.activeModel, backupModel: obj.backupModel };
+                self._addModelChoice(self._plActive, obj.activeModel);
+                self._addModelChoice(self._plBackup, obj.backupModel);
+            }
             dataBinder.bind(self._pnl, obj);
         },
         _checkNow: function () {
@@ -944,6 +971,8 @@
             self._elAvgConsumption.toggle(hasCalc).text('Average FC consumption: ' + result.avgConsumptionPpmPerDay + ' ppm/day');
             self._elAvgWindow.toggle(hasCalc).text(self._describeAvgWindow(result));
             var fcRange = (result.details || {}).projectedFcRange;
+            var ctl = (result.details || {}).control;
+            self._elControl.toggle(hasCalc && !!ctl).text(self._describeControl(ctl)).css({ color: ctl && !ctl.model ? '#a60' : '#666' });
             self._elProjectedFc.toggle(hasCalc).text('Projected current FC: ' + result.projectedCurrentFc + ' ppm' + (hasCalc && fcRange ? ' (the next test is likely to read ' + fcRange.low.toFixed(1) + ' to ' + fcRange.high.toFixed(1) + ' ppm, about 90%; that is the variation to expect from the test itself and from day-to-day consumption)' : ''))
                 .attr('title', fcRange ? (fcRange.basis === 'history' ? 'The projection plus or minus how far it has recently missed the tests that followed it (' + fcRange.intervals + ' intervals in the last 90 days), a little wider for an older reading. The Projection Accuracy report shows how often this range actually held for your pool.' : 'Too few intervals in the last 90 days to measure how far the projection misses, so a typical value was used.') : '');
             // A newer check exists (unapplied) whenever it's later than the last apply, or
@@ -2109,6 +2138,60 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
             return v ? v.kind : (id === 'live' ? 'live' : '');
         },
+        // The models the Active and Backup Model lists offer: each bench model that can stand in for the built-in calculation (not SWG Assist's own
+        // projection, not retired), following its new versions or pinned to the one it is at now.
+        _modelChoices: function (b) {
+            var out = [];
+            ((b && b.variants) || []).forEach(function (v) {
+                if (!v || v.retired || v.kind === 'live') return;
+                var name = (v.tag ? v.tag + ': ' : '') + (v.short || v.id);
+                out.push({ val: 'model.fc.bench:' + v.id, desc: name });
+                out.push({ val: 'model.fc.bench:' + v.id + '@' + v.version, desc: name + ' (pinned at v' + v.version + ')' });
+            });
+            return out;
+        },
+        _loadModelChoices: function () {
+            var self = this;
+            self._benchGet('/state/autoSwg/bench', function (b) {
+                if (!self._bench || !self._bench.variants) self._bench = b || {};
+                var choices = self._modelChoices(b);
+                var set = function (pl, first) {
+                    if (!pl || !pl.length) return;
+                    var cur = pl[0].val ? pl[0].val() : undefined;
+                    pl[0].items(first.concat(choices));
+                    self._addModelChoice(pl, cur);
+                    if (typeof cur !== 'undefined' && pl[0].val) { pl[0].val(cur === 'off' ? 'model.fc.bench:live' : 'off'); pl[0].val(cur); }
+                };
+                set(self._plActive, [{ val: 'off', desc: 'Off (the built-in calculation)' }]);
+                set(self._plBackup, [{ val: 'off', desc: 'None (straight to the built-in calculation)' }]);
+            }, function () { /* no bench: the lists keep Off and model a */ });
+        },
+        // A saved model the list does not offer (a pinned version the bench has moved past, or a list not loaded yet) is added, so it shows as it is.
+        _addModelChoice: function (pl, val) {
+            if (!pl || !pl.length || !pl[0].items || !val || val === 'off') return;
+            var items = pl.pickList('itemList') || [];
+            if (items.some(function (x) { return x.val === val; })) return;
+            pl[0].items(items.concat([{ val: val, desc: val.replace('model.fc.bench:', '') }]));
+        },
+        _backToBuiltIn: function () {
+            var self = this;
+            $.putApiService('/config/autoSwg', { activeModel: '' }, 'Turning the active model off...', function () {
+                if (self._plActive && self._plActive[0].val) self._plActive[0].val('off');
+                if (self._boundModels) self._boundModels.activeModel = 'off';
+            });
+        },
+        // What drove the check (details.control, with an active model chosen): the model and its numbers beside the built-in ones, or why none could be used.
+        _describeControl: function (ctl) {
+            if (!ctl) return '';
+            var self = this, n2 = function (v) { return typeof v === 'number' ? v.toFixed(2) : '--'; };
+            var skipped = (ctl.skipped || []).map(function (x) { return (x.model || 'the model').replace('model.fc.bench:', '') + ': ' + x.reason; }).join('; ');
+            if (ctl.model) {
+                var id = ctl.model.replace('model.fc.bench:', '').split('@')[0];
+                var tag = self._benchTagOf(id);
+                return 'Driven by the ' + ((ctl.skipped || []).length ? 'backup' : 'active') + ' model ' + (tag ? tag + ' (' + (ctl.basis || id) + ')' : (ctl.basis || id)) + ': FC now ' + n2(ctl.fcNow) + ' ppm and a burn of ' + n2(ctl.burnPerDay) + ' ppm/day; the built-in calculation had ' + n2(ctl.builtIn && ctl.builtIn.fcNow) + ' ppm and ' + n2(ctl.builtIn && ctl.builtIn.burnPerDay) + ' ppm/day.' + (skipped ? ' Not used first: ' + skipped + '.' : '');
+            }
+            return 'Driven by the built-in calculation: no model\'s numbers could be used (' + (skipped || 'none was chosen') + ').';
+        },
         _benchShortOf: function (id) {
             var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
             return v && v.short ? v.short : id;
@@ -2819,7 +2902,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         // What kind of row a combined-history entry is, and its main value as shown in the dialog.
         // The settings a SETTINGS row changed, as readable text ("Target FC 9 -> 10; ...").
         _settingsChangeText: function (e) {
-            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', shadowModel: 'Shadow Model', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
+            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', shadowModel: 'Shadow Model', activeModel: 'Active Model', backupModel: 'Backup Model', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
             var fmt = function (v) { return typeof v === 'boolean' ? (v ? 'on' : 'off') : (v === undefined || v === null || v === '' ? '(none)' : String(v)); };
             return (e.changes || []).map(function (c) {
                 var name = labels[c.setting] || c.setting;
