@@ -1632,14 +1632,18 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var pickLine = $('<div></div>').appendTo(pnl).css({ margin: '.6rem 0 .2rem 0', fontSize: '.9em' });
             self._benchPickBox(pickLine, function () { self._renderBenchTables(); });
             $('<span></span>').appendTo(pickLine).css({ fontSize: '.85em', color: '#888', marginLeft: '.5rem' }).text('the letters of the models to show, e.g. a c f; blank: all');
-            self._selBenchLive = pick('Live rows', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
+            self._selBenchLive = pick('Live rows (scored as the tests came in)', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
-            self._selBenchReplay = pick('Replay rows', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
+            self._selBenchReplay = pick('Replay rows (worked out over the past, with hindsight)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
             self._elBenchReplay = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
-                .text('Band: the 90% miss range (±ppm). 5% to 95%: test minus projection, so a lopsided range shows a skew. vs live: the mean difference in absolute miss against the SWG Assist projection on the same tests (negative: this model misses less), ± its standard error, and how often it came out better in resampling. '
-                    + 'Own band: the band this model would show from its last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. Click a row for its last misses and its band by gap.');
-            // flagged pairs (njsPC scoreFlags): kept, but out of the bands and the comparison with live; the thresholds come with the scoreboard
+                .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. '
+                    + 'Bias: the mean miss; positive means the tests came in higher than projected (the model expects more burn than there was), negative the other way. '
+                    + 'vs a: the mean difference in the size of the miss against model a, SWG Assist' + Q + 's own calculation, on the same tests (negative: this model misses less), ± its standard error; P(better): how often it came out better in resampling. '
+                    + 'Recent: the band from this model' + Q + 's last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. '
+                    + 'Live rows are the honest scores: each model as it stood before the test. Replay rows see the data as it is now (tests logged late, the CYA path and weather as later corrected), so they run a little better than the model would have done. '
+                    + 'The tables sort by band, the projection' + Q + 's error; they do not show what matters for the pool, the time FC stays in range and how smooth it is (the simulations and the shadow records do). Click a row for its last misses and its band by gap.');
+            // flagged pairs (njsPC scoreFlags): kept, but out of the bands and the comparison with model a; the thresholds come with the scoreboard
             self._elBenchFlagsNote = $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '0 0 .4rem .25rem' });
             var btnPnl = $('<div class="picBtnPanel btn-panel"></div>').appendTo(pnl);
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Refresh', icon: '<i class="fas fa-rotate"></i>' })
@@ -1734,7 +1738,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 self._loadBenchWater();
                 self._renderBenchChemLine(b.chem);
                 var sc = b.scoring;
-                self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with live: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
+                self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with model a: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
                     + '% of the hours with every input), or an implausible projection (below zero, or above the reading before plus the chlorine credited). A gap band shows its band from ' + sc.minGapN + ' pairs on.' : '');
                 self._renderBenchTables();
                 // While a replay runs, follow it (only while the bench is open on the page).
@@ -1940,19 +1944,20 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         .text(replay ? 'No replay rows for this view. Replay works the scores out over the past.' : 'No live scores for this view yet: each model is scored when a new FC test arrives, with the fit it froze at the last check before it.');
                     if (replay) return;
                 }
-                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right'], ['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs live', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Own band', 'right']];
+                var baseTag = (b.baseline && b.baseline.tag) || 'a';
+                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right'], ['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs ' + baseTag + ' (built-in)', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Recent (last 30)', 'right']];
                 if (!replay) cols.push(['Revised (tuning only)', 'right']);
                 var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.3rem' }).appendTo(target);
                 var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
                 cols.forEach(function (c) { $('<th></th>').text(c[0]).css({ textAlign: c[1], padding: '.2rem .5rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); });
                 var body = $('<tbody></tbody>').appendTo(tbl);
                 rows.forEach(function (x) {
-                    var v = x.v, blk = x.blk, pd = blk.vsLive || {};
-                    var isLive = v.kind === 'live';
+                    var v = x.v, blk = x.blk, pd = blk.vsBase || blk.vsLive || {};
+                    var isLive = v.kind === 'live', isBase = b.baseline && v.id === b.baseline.id;
                     var name = (v.label || v.id) + '  (' + v.id + ' v' + v.version + (v.retired ? ', retired' : '') + ')';
                     var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0), self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
-                        isLive ? '' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
-                        isLive ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
+                        isBase ? 'baseline' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
+                        isBase ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
                         gap47(blk), replay ? '--' : f.band(v.ownBand)];
                     if (!replay) {
                         var rv = v.revised;
@@ -1965,15 +1970,16 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         var td = $('<td></td>').css({ textAlign: cols[i][1], padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr);
                         // the model: its label, and its id and version in small type under it (keeps the column narrow)
                         if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
-                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + 'v' + v.version + (v.retired ? ', retired' : '')))
+                            .attr('title', 'Model id ' + v.id + ' (the name its scores are kept under)');
                         else td.text(val);
                         if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
                     });
-                    if (!isLive && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(8).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
+                    if (!isBase && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(8).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
                     tr.on('click', function () { self._showBenchVariant(v, blk, replay); });
                 });
-                var notCompared = rows.map(function (x) { return x.blk.vsLive && x.blk.vsLive.note; }).filter(function (n) { return !!n; })[0];
-                if (notCompared) $('<div></div>').appendTo(target).css({ fontSize: '.8em', color: '#888', margin: '0 0 .3rem .25rem' }).text('vs live: ' + notCompared + '.');
+                var notCompared = rows.map(function (x) { var p = x.blk.vsBase || x.blk.vsLive; return p && p.note && p.note !== 'this is the baseline' ? p.note : ''; }).filter(function (n) { return !!n; })[0];
+                if (notCompared) $('<div></div>').appendTo(target).css({ fontSize: '.8em', color: '#888', margin: '0 0 .3rem .25rem' }).text('vs ' + baseTag + ': ' + notCompared + '.');
             };
             build(self._elBenchLive, false);
             build(self._elBenchReplay, true);
@@ -2008,7 +2014,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             self._benchPickBox($('<span></span>').appendTo(line).css({ marginLeft: '1rem' }), function () { render(); });
             $('<span></span>').appendTo(line).css({ fontSize: '.85em', color: '#888', marginLeft: '.4rem' }).text('the main model is always shown; a pair is shown when both are picked');
             $('<div></div>').appendTo(dlg).css({ fontSize: '.8em', color: '#666', marginBottom: '.5rem' })
-                .text('At the next test, with the weather that happened; flagged pairs left out. Difference: the mean difference in absolute miss (ppm) on the same tests, ± its standard error; negative: misses less. '
+                .text('Here every model is compared against the main model (' + (self._benchTagOf(b.main) ? self._benchTagOf(b.main) + ': ' : '') + (lbl[b.main] || b.main || '--') + '), not against model a as on the scoreboard. At the next test, with the weather that happened; flagged pairs left out. Difference: the mean difference in absolute miss (ppm) on the same tests, ± its standard error; negative: misses less. '
                     + 'Better or worse: it came out that way in at least ' + Math.round((vd.p || 0.9) * 100) + '% of the resamples, from ' + (vd.minN || 8) + ' tests on. No real difference: even the far end (the difference plus two standard errors) is under 0.05 ppm, a tenth of a test step.');
             var body = $('<div></div>').appendTo(dlg).css({ maxHeight: '32rem', overflowY: 'auto' });
             var table = function (cols) {
@@ -2026,7 +2032,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + tagged(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
                         : 'No tests in common' + (st.note ? ': ' + st.note : '') + '.');
                 if (st.rows && st.rows.length) {
-                    var tb = table([['Model', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['MAE per day', 'right'], ['vs main', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                    var mainTag = self._benchTagOf(b.main);
+                    var tb = table([['Model', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['MAE per day', 'right'], ['vs ' + (mainTag ? mainTag + ' ' : '') + '(main)', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
                     st.rows.forEach(function (r) {
                         var isMain = r.id === b.main;
                         if (!isMain && !self._benchShown(r.id)) return;
@@ -2086,8 +2093,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             };
             table('Band by time since the reading before (' + (replay ? 'replay rows' : 'live rows') + ', the view picked)', [['Gap', 'left'], ['n', 'right'], ['Flagged', 'right'], ['Band', 'right'], ['MAE', 'right']],
                 ((blk && blk.byGap) || []).map(function (g) { return [g.label, String(g.n), typeof g.flagged === 'number' ? String(g.flagged) : '--', typeof g.halfWidth90 === 'number' ? f.band(g.halfWidth90) : (g.note || '--'), f.n2(g.mae)]; }));
-            if (blk && blk.excluded) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('Excluded from this view: ' + self._benchExcluded(blk) + '. Flagged pairs are kept but left out of the bands and the comparison with live.');
-            if (blk && blk.vsLive && blk.vsLive.note) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('vs live: ' + blk.vsLive.note + '.');
+            if (blk && blk.excluded) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('Excluded from this view: ' + self._benchExcluded(blk) + '. Flagged pairs are kept but left out of the bands and the comparison with model a.');
+            var vsb = blk && (blk.vsBase || blk.vsLive);
+            if (vsb && vsb.note) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('vs a: ' + vsb.note + '.');
             var misses = Array.isArray(v.lastMisses) ? v.lastMisses.slice().reverse() : [];
             if (misses.length) table('Last live misses at the next test (test minus projection)', [['Test', 'left'], ['Days', 'right'], ['Projected', 'right'], ['Tested', 'right'], ['Miss', 'right'], ['Flagged', 'left']],
                 misses.map(function (m) { return [f.when(m.t), f.n2(m.days), f.n2(m.proj), f.n2(m.test), f.signed(m.miss), (Array.isArray(m.flags) ? m.flags : []).map(function (x) { return self._benchFlagNames[x] || x; }).join(', ')]; }));
@@ -2245,7 +2253,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var chart = $('<div></div>').appendTo(wrap);
             var legend = $('<div></div>').appendTo(wrap).css({ display: 'flex', flexWrap: 'wrap', gap: '.3rem .9rem', fontSize: '.85em', margin: '.3rem 0' });
             $('<div></div>').appendTo(wrap).css({ fontSize: '.8em', color: '#888' })
-                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs or an implausible projection): kept, but left out of the bands and the comparison with live. Hover a point for its numbers; click a model in the legend to hide or show it. The live SWG Assist projection is scored at the next test only.');
+                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs or an implausible projection): kept, but left out of the bands and the comparison with model a. Hover a point for its numbers; click a model in the legend to hide or show it. SWG Assist as it ran is scored at the next test only.');
             var rows = [], hidden = self._benchChartHidden || (self._benchChartHidden = {});
             var draw = function () {
                 var useReplay = selRows.val() === 'replay', horizon = selHorizon.val(), mode = selMode.val();
@@ -2697,7 +2705,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var sc = s.scoring;
                     section('Scoring: the pairs the bench cannot score fairly');
                     $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', marginBottom: '.3rem' })
-                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with live, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits. '
+                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with model a, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits. '
                             + 'The scoreboard judges every pair again with these settings. Pairs scored before the bench kept input coverage are judged only for a long gap or an implausible projection until you run Replay again.');
                     var sBox = $('<div></div>').appendTo(wrap);
                     var maxGap = field(sBox, 'Longest gap scored', num(sc.maxGapDays), 'days (1 to 60, default 10)');
