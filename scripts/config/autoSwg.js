@@ -1634,14 +1634,14 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<span></span>').appendTo(pickLine).css({ fontSize: '.85em', color: '#888', marginLeft: '.5rem' }).text('the letters of the models to show, e.g. a c f; blank: all');
             self._selBenchLive = pick('Live rows (scored as the tests came in)', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
-            self._selBenchReplay = pick('Replay rows (worked out over the past, with hindsight)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
+            self._selBenchReplay = pick('Replay rows (worked out over the past)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
             self._elBenchReplay = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
                 .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. '
                     + 'Bias: the mean miss; positive means the tests came in higher than projected (the model expects more burn than there was), negative the other way. '
                     + 'vs a: the mean difference in the size of the miss against model a, SWG Assist' + Q + 's own calculation, on the same tests (negative: this model misses less), ± its standard error; P(better): how often it came out better in resampling. '
                     + 'Recent: the band from this model' + Q + 's last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. '
-                    + 'Live rows are the honest scores: each model as it stood before the test. Replay rows see the data as it is now (tests logged late, the CYA path and weather as later corrected), so they run a little better than the model would have done. '
+                    + 'Live rows: each model as it stood at the check before the test. Replay rows are worked out the same way, from the data cut at each check, but from the data as logged now: an entry logged late, or data filled in or corrected afterwards, counts as if it was known then, and today' + Q + 's bench code is used. '
                     + 'The tables sort by band, the projection' + Q + 's error; they do not show what matters for the pool, the time FC stays in range and how smooth it is (the simulations and the shadow records do). Click a row for its last misses and its band by gap.');
             // flagged pairs (njsPC scoreFlags): kept, but out of the bands and the comparison with model a; the thresholds come with the scoreboard
             self._elBenchFlagsNote = $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '0 0 .4rem .25rem' });
