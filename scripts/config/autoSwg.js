@@ -1949,7 +1949,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 rows.forEach(function (x) {
                     var v = x.v, blk = x.blk, pd = blk.vsLive || {};
                     var isLive = v.kind === 'live';
-                    var name = (v.label || v.id) + '  (' + v.id + ' v' + v.version + (v.retired ? ', retired' : '') + ')';
+                    var name = (v.label || v.id) + '  (' + v.id + ' v' + v.version + (v.retired ? ', retired' : v.inactive ? ', inactive' : '') + ')';
                     var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0), self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
                         isLive ? '' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
                         isLive ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
@@ -1965,7 +1965,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         var td = $('<td></td>').css({ textAlign: cols[i][1], padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr);
                         // the model: its label, and its id and version in small type under it (keeps the column narrow)
                         if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
-                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + v.id + ' v' + v.version + (v.retired ? ', retired' : v.inactive ? ', inactive' : '')));
                         else td.text(val);
                         if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
                     });
@@ -2143,7 +2143,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _modelChoices: function (b) {
             var out = [];
             ((b && b.variants) || []).forEach(function (v) {
-                if (!v || v.retired || v.kind === 'live') return;
+                if (!v || v.retired || v.inactive || v.kind === 'live') return;
                 var name = (v.tag ? v.tag + ': ' : '') + (v.short || v.id);
                 out.push({ val: 'model.fc.bench:' + v.id, desc: name });
                 out.push({ val: 'model.fc.bench:' + v.id + '@' + v.version, desc: name + ' (pinned at v' + v.version + ')' });
@@ -2642,14 +2642,20 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var tb = $('<tbody></tbody>').appendTo(tbl);
                 vs.forEach(function (v) {
                     var tr = $('<tr></tr>').appendTo(tb);
-                    if (v.retired) tr.css({ color: '#999' });
-                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).append(self._benchBadge(v.tag)).append($('<span></span>').text(v.id + (v.retired ? ' (retired)' : '')))).append($('<div></div>').text(v.label || ''));
+                    if (v.retired || v.inactive) tr.css({ color: '#999' });
+                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).append(self._benchBadge(v.tag)).append($('<span></span>').text(v.id + (v.retired ? ' (retired)' : v.inactive ? ' (inactive: replay only)' : '')))).append($('<div></div>').text(v.label || ''));
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', textAlign: 'right' }).text('v' + v.version);
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd' }).text(self._benchDescribe(v));
                     var act = $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' });
                     var link = function (text, fn) { $('<span></span>').appendTo(act).text(text).css({ cursor: 'pointer', textDecoration: 'underline', marginRight: '.6rem', color: '#2a6fa8' }).on('click', fn); };
                     link('Edit', function () { self._showBenchVariantEditor(v, false, vs, function (nv) { put({ variants: [nv] }, 'Saved ' + nv.id + '.'); }); });
                     if (v.kind !== 'live') link('Copy', function () { self._showBenchVariantEditor(v, true, vs, function (nv) { put({ variants: [nv] }, 'Added ' + nv.id + ' (version 1).'); }); });
+                    // inactive: replays run it, SWG Assist's checks do not (no fit, no logged run, no live score), so the checks stay short
+                    if (!v.retired) link(v.inactive ? 'Make Active' : 'Make Inactive', function () {
+                        var nv = $.extend({}, v);
+                        if (v.inactive) delete nv.inactive; else nv.inactive = true;
+                        put({ variants: [nv] }, v.inactive ? v.id + ' is worked out at the checks again.' : v.id + ' is inactive: replays run it, the checks do not. It cannot be the Active or Backup Model.');
+                    });
                     link(v.retired ? 'Restore' : 'Retire', function () {
                         var nv = $.extend({}, v);
                         if (v.retired) delete nv.retired; else nv.retired = true;
@@ -2817,6 +2823,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (!/^[A-Za-z0-9._-]{1,40}$/.test(nv.id)) { err.text('The name may use letters, digits, dot, dash and underscore (up to 40).').show(); return; }
                 if (copy && all.some(function (y) { return y.id === nv.id; })) { err.text('A model named ' + nv.id + ' already exists.').show(); return; }
                 if (!copy && v.retired) nv.retired = true;
+                if (!copy && v.inactive) nv.inactive = true;
                 Object.keys(x).forEach(function (key) {
                     var inp = x[key];
                     if (inp.is('select')) nv[key] = inp.val();
