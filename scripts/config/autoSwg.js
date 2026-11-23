@@ -1632,12 +1632,16 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var pickLine = $('<div></div>').appendTo(pnl).css({ margin: '.6rem 0 .2rem 0', fontSize: '.9em' });
             self._benchPickBox(pickLine, function () { self._renderBenchTables(); });
             $('<span></span>').appendTo(pickLine).css({ fontSize: '.85em', color: '#888', marginLeft: '.5rem' }).text('the letters of the models to show, e.g. a c f; blank: all');
-            self._selBenchLive = pick('Live rows (scored as the tests came in)', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
+            self._selBenchLive = pick('Live rows (scored as the tests came in)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
+            $('<span></span>').text('over').css({ margin: '0 .4rem' }).insertAfter(self._selBenchLive);
+            self._selBenchPeriod = $('<select></select>').css({ fontSize: '.9em' }).insertAfter(self._selBenchLive.next());
+            self._benchPeriods.forEach(function (it) { $('<option></option>').attr('value', it[0]).text(it[1]).appendTo(self._selBenchPeriod); });
+            self._selBenchPeriod.val('d90').on('change', function () { self._renderBenchTables(); });
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             self._selBenchReplay = pick('Replay rows (worked out over the past)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
             self._elBenchReplay = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
-                .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. '
+                .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. Scored (live rows): how many of the FC tests in the period after this version was first fitted it scored; fewer, in red, means checks were missed. An earlier version scored in the period shows on its own line under the model. '
                     + 'Bias: the mean miss; positive means the tests came in higher than projected (the model expects more burn than there was), negative the other way. '
                     + 'vs a: the mean difference in the size of the miss against model a, SWG Assist' + Q + 's own calculation, on the same tests (negative: this model misses less), ± its standard error; P(better): how often it came out better in resampling. '
                     + 'Recent: the band from this model' + Q + 's last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. '
@@ -1910,15 +1914,21 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var a = cya.advice;
             if (a && a.due && a.reason) self._elBenchAdvice.text('ℹ CYA test advised: ' + a.reason).show();
         },
-        // The scoreboard tables: live rows (the view picked) and replay rows, band widths first.
+        // The periods the live figures and the comparisons are worked out for.
+        _benchPeriods: [['d30', 'the last 30 days'], ['d60', 'the last 60 days'], ['d90', 'the last 90 days'], ['d180', 'the last 180 days'], ['all', 'all time']],
+        // The scoreboard tables: live rows (the view and period picked) and replay rows, band widths first.
         _renderBenchTables: function () {
             var self = this, f = self._benchFmt;
             var b = self._bench || {};
             var vs = Array.isArray(b.variants) ? b.variants : [];
-            var liveView = self._selBenchLive.val(), replayView = self._selBenchReplay.val();
+            var liveView = self._selBenchLive.val(), replayView = self._selBenchReplay.val(), period = self._selBenchPeriod ? self._selBenchPeriod.val() : 'all';
+            // a model's live figures over the period (an older bench has one set: all time, or the last 90 days)
+            var livePeriod = function (v) { var p = v.live && v.live[period]; return p && p.next ? p : undefined; };
             var pickBlock = function (v, replay) {
                 if (replay) return v.replay ? v.replay[replayView] : undefined;
-                return v.live ? v.live[liveView] : undefined;
+                var p = livePeriod(v);
+                if (p) return p[liveView];
+                return v.live ? v.live[liveView === 'next' ? (period === 'd90' ? 'last90' : 'all') : liveView] : undefined;
             };
             // the 4-7 day band; below the pairs a band needs, the count and the server's note in its place (and the flagged pairs left out of it)
             var gap47 = function (blk) {
@@ -1945,8 +1955,11 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     if (replay) return;
                 }
                 var baseTag = (b.baseline && b.baseline.tag) || 'a';
-                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right'], ['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs ' + baseTag + ' (built-in)', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Recent (last 30)', 'right']];
+                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right']].concat(replay ? [] : [['Scored', 'right']])
+                    .concat([['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs ' + baseTag + ' (built-in)', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Recent (last 30)', 'right']]);
                 if (!replay) cols.push(['Revised (tuning only)', 'right']);
+                var colAt = function (name) { for (var c = 0; c < cols.length; c++) if (cols[c][0] === name || cols[c][0].indexOf(name) === 0) return c; return -1; };
+                var vsIdx = colAt('vs '), pIdx = colAt('P(better)'), scoredIdx = colAt('Scored');
                 var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.3rem' }).appendTo(target);
                 var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
                 cols.forEach(function (c) { $('<th></th>').text(c[0]).css({ textAlign: c[1], padding: '.2rem .5rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); });
@@ -1955,10 +1968,11 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var v = x.v, blk = x.blk, pd = blk.vsBase || blk.vsLive || {};
                     var isLive = v.kind === 'live', isBase = b.baseline && v.id === b.baseline.id;
                     var name = (v.label || v.id) + '  (' + v.id + ' v' + v.version + (v.retired ? ', retired' : '') + ')';
-                    var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0), self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
+                    var lp = replay ? undefined : livePeriod(v), tests = lp && lp.tests;
+                    var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0)].concat(replay ? [] : [tests ? tests.scored + ' of ' + tests.due : '--']).concat([self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
                         isBase ? 'baseline' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
                         isBase ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
-                        gap47(blk), replay ? '--' : f.band(v.ownBand)];
+                        gap47(blk), replay ? '--' : f.band(v.ownBand)]);
                     if (!replay) {
                         var rv = v.revised;
                         cells.push(rv && rv.n ? f.band(rv.halfWidth90) + ' (as scored ' + f.band(rv.asScored && rv.asScored.halfWidth90) + ', ' + rv.n + ')' : '--');
@@ -1973,9 +1987,19 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                             .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + 'v' + v.version + (v.retired ? ', retired' : '')))
                             .attr('title', 'Model id ' + v.id + ' (the name its scores are kept under)');
                         else td.text(val);
-                        if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
+                        if (i === vsIdx && pd.note) td.attr('title', pd.note).css({ color: '#888' });
+                        // fewer scored than due: checks were missed (njsPC down, the plugin not loaded, inputs missing), so tests went unscored
+                        if (i === scoredIdx && tests) td.attr('title', (tests.since ? 'This version was first fitted ' + f.when(tests.since) + '. ' : '') + tests.due + ' FC tests in the period after that; '
+                            + (tests.due - tests.scored > 0 ? (tests.due - tests.scored) + ' were not scored (no fit from a check before them: njsPC down, the plugin not loaded, or inputs missing).' : 'every one was scored.'))
+                            .css({ color: tests.scored < tests.due ? '#c0392b' : '' });
+                        // the earlier versions scored in the period, a line each under the model
+                        if (i === 0 && lp && Array.isArray(lp.earlier) && lp.earlier.length) lp.earlier.forEach(function (e) {
+                            $('<div></div>').appendTo(td).css({ fontSize: '.8em', fontWeight: 'normal', color: '#888' })
+                                .text('v' + e.version + ', ' + f.day(e.from) + ' to ' + f.day(e.to) + ': ' + e.n + ' test' + (e.n === 1 ? '' : 's') + (e.n ? ', MAE ' + f.n2(e.mae) + ', bias ' + f.signed(e.bias) + ', band ' + f.band(e.halfWidth90) : ''))
+                                .attr('title', 'An earlier version of this model, scored in the period before it was changed; its tests are not in the row above.');
+                        });
                     });
-                    if (!isBase && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(8).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
+                    if (!isBase && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(pIdx).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
                     tr.on('click', function () { self._showBenchVariant(v, blk, replay); });
                 });
                 var notCompared = rows.map(function (x) { var p = x.blk.vsBase || x.blk.vsLive; return p && p.note && p.note !== 'this is the baseline' ? p.note : ''; }).filter(function (n) { return !!n; })[0];
@@ -2009,8 +2033,17 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<label></label>').appendTo(line).text('Rows ').css({ marginRight: '.3rem' });
             var sel = $('<select></select>').appendTo(line);
             [['replay', 'Replay rows (worked out over the past)'], ['live', 'Live rows (scored as the tests came in)']].forEach(function (o) { $('<option></option>').attr('value', o[0]).text(o[1]).appendTo(sel); });
-            var liveN = cmp.live && cmp.live.sameTests ? cmp.live.sameTests.n : 0;
+            // the live comparisons over a period (an older bench has one, all time)
+            $('<span></span>').appendTo(line).text(' over ').css({ margin: '0 .3rem' });
+            var selP = $('<select></select>').appendTo(line);
+            self._benchPeriods.forEach(function (it) { $('<option></option>').attr('value', it[0]).text(it[1]).appendTo(selP); });
+            selP.val(self._selBenchPeriod ? self._selBenchPeriod.val() : 'd90');
+            var liveOf = function () { var l = cmp.live || {}; return l.sameTests ? l : (l[selP.val()] || {}); };
+            var liveN = liveOf().sameTests ? liveOf().sameTests.n : 0;
             sel.val(liveN >= (vd.minN || 8) ? 'live' : 'replay');
+            var showP = function () { selP.toggle(sel.val() === 'live'); selP.prev().toggle(sel.val() === 'live'); };
+            showP();
+            selP.on('change', function () { render(); });
             self._benchPickBox($('<span></span>').appendTo(line).css({ marginLeft: '1rem' }), function () { render(); });
             $('<span></span>').appendTo(line).css({ fontSize: '.85em', color: '#888', marginLeft: '.4rem' }).text('the main model is always shown; a pair is shown when both are picked');
             $('<div></div>').appendTo(dlg).css({ fontSize: '.8em', color: '#666', marginBottom: '.5rem' })
@@ -2026,7 +2059,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var td = function (tr, t, align) { return $('<td></td>').appendTo(tr).text(t).css({ textAlign: align || 'right', padding: '.2rem .4rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }); };
             var render = function () {
                 body.empty();
-                var c = cmp[sel.val()] || {}, st = c.sameTests || { rows: [], left: [] };
+                showP();
+                var c = (sel.val() === 'live' ? liveOf() : cmp.replay) || {}, st = c.sameTests || { rows: [], left: [] };
                 $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.2rem 0' }).text('Every model on the same tests');
                 $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
                     .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + tagged(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
