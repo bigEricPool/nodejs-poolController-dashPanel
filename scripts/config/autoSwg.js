@@ -2066,7 +2066,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         },
         // A model's definition in words.
         _benchDescribe: function (v) {
-            if (v.kind === 'live') return 'SWG Assist\'s own projection, as it stood just before each test.';
+            if (v.kind === 'live') return 'SWG Assist\'s own projection, exactly as it logged it: as it stood just before each test, and its own line with its own burn and weight.' + (v.dilution ? ' Plus the water balance beyond the dilution its burn average already holds.' : '');
+            if (v.kind === 'copy') return 'The bench\'s copy of SWG Assist\'s calculation: a daylight-weighted burn average (nights count half) over SWG Assist\'s window, times its weight. It leaves out the weight taper, the temperature adjustment and the cycle count. Unlike SWG Assist\'s own, it can be replayed over the past.';
             if (v.kind === 'plain') return 'A flat burn: the average of the last ' + (v.windowDays || 14) + ' days of FC intervals.';
             var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness', solarTemp: 'how much warmer the solar temperature sensor reads than the air (an indirect sign of sun)' }[v.sun] || v.sun;
             return 'Burn = a x ' + (v.fcTerm === 'none' ? '' : (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ') + sun + (v.temp ? ' x a water-temperature factor' : '') + ' + b' + (v.rainWash ? ' + a rain wash-in term' : '') + (v.ph ? ' + c x (pH - 7.8), pH the last test' : '')
@@ -2103,6 +2104,11 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         // Each model's one-character tag (a, b, ...): the bench gives it once and never changes it or gives it again. Shown before the model's name,
         // and typed in a Models box to show only those models (the box is shared by the bench tables, the chart and Compare Models).
         // the model's short name (the scoreboard's, made from what it does unless it has its own); the id with an older plugin
+        // the model's kind: live (SWG Assist's own projection, scored as the tests came in), copy (the bench's copy of its calculation), plain, model
+        _benchKindOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v ? v.kind : (id === 'live' ? 'live' : '');
+        },
         _benchShortOf: function (id) {
             var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
             return v && v.short ? v.short : id;
@@ -2165,16 +2171,17 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var series = {}, order = [], tests = {};
                 rows.forEach(function (r) {
                     if (!!r.replay !== useReplay || r.horizon !== horizon) return;
-                    if (r.mode !== (r.id === 'live' ? 'live' : mode)) return;
+                    if (r.mode !== (self._benchKindOf(r.id) === 'live' ? 'live' : mode)) return;
                     if (!self._benchShown(r.id)) return;
                     var k = r.id + '|' + r.v;
                     if (!series[k]) { series[k] = []; order.push(k); }
                     series[k].push(r);
                     tests[r.t] = r.test;
                 });
-                // by tag, then version (the live projection is a, first)
+                // SWG Assist's own projections first, then by tag, then version
+                var liveFirst = function (k) { return self._benchKindOf(k.split('|')[0]) === 'live' ? -1 : 0; };
                 var tagKey = function (k) { var t = self._benchTagOf(k.split('|')[0]), i = t ? 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.indexOf(t) : -1; return i < 0 ? 999 : i; };
-                order.sort(function (a, c) { return (a.indexOf('live|') === 0 ? -1 : 0) - (c.indexOf('live|') === 0 ? -1 : 0) || tagKey(a) - tagKey(c) || (a < c ? -1 : a > c ? 1 : 0); });
+                order.sort(function (a, c) { return liveFirst(a) - liveFirst(c) || tagKey(a) - tagKey(c) || (a < c ? -1 : a > c ? 1 : 0); });
                 var colors = {};
                 order.forEach(function (k, i) { colors[k] = self._benchPalette[i % self._benchPalette.length]; });
                 legend.empty();
