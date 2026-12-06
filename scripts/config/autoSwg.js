@@ -1896,7 +1896,10 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 (w.days || []).slice(-7).forEach(function (d) { evap += d.evap || 0; rain += d.rain || 0; });
                 self._elBenchWater.text('Water balance (mean depth ' + r1(w.depth) + ' in): last 7 days rain ' + r1(rain) + ' in, evaporation ' + r1(evap) + ' in, concentration ' + pc(w.factor && w.factor.days7)
                     + ' (30 days ' + pc(w.factor && w.factor.days30) + '); level ' + (w.levelNow >= 0 ? '+' : '') + r1(w.levelNow) + ' in'
-                    + (w.forecastAt ? ', highest in the forecast ' + (w.aheadMax >= 0 ? '+' : '') + r1(w.aheadMax) + ' in' + (w.spillAhead ? ' (over the deck from ' + self._benchFmt.when(w.spillAhead) + ')' : '') : ', no saved forecast yet')
+                    + (w.levelFrom === 'mark' ? ' against your mark' : '')
+                    + (w.overSkimmer ? ' (ABOVE THE SKIMMER TOP at +' + w.skimmerTopIn + ': it is not skimming)' : '')
+                    + (w.forecastAt ? ', highest in the forecast ' + (w.aheadMax >= 0 ? '+' : '') + r1(w.aheadMax) + ' in' + (w.spillAhead ? ' (over the deck from ' + self._benchFmt.when(w.spillAhead) + ')' : '')
+                        + (w.skimmerAhead ? ' (above the skimmer top from ' + self._benchFmt.when(w.skimmerAhead) + ')' : '') : ', no saved forecast yet')
                     + (u ? '; evaporation x' + (Math.round(u.evapScale * 100) / 100) + (typeof u.fittedEvapScale === 'number' && u.fitFromLevels ? ' (fitted)' : '') + ', rain reaching the pool x' + (Math.round(u.rainFactor * 100) / 100) + (typeof u.fittedRainFactor === 'number' && u.fitFromLevels ? ' (fitted)' : '') : '')
                     + '; ' + n + ' water change' + (n === 1 ? '' : 's') + ' and ' + nl + ' level reading' + (nl === 1 ? '' : 's') + ' logged (under PoolMath History).').show();
             }, function () { self._elBenchWater.hide(); });
@@ -2720,6 +2723,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var ew = field(gBox, 'Screen cage width', num(e.width), 'feet along the wall');
                 var ed = field(gBox, 'Screen cage depth', num(e.depth), 'feet from the wall');
                 var outline = field(gBox, 'Pool outline [[x, y], ...] in feet', $('<textarea rows="3"></textarea>').css({ width: '100%', fontFamily: 'monospace', fontSize: '.85em' }).val(JSON.stringify(g.outline || [])));
+                // the water level warnings: the top of the skimmer opening against your level mark (a water setting, saved with the geometry; blank: no warning)
+                var skimTop = field(gBox, 'Skimmer top', num((s.water || {}).skimmerTopIn), 'inches against your level mark (+ above); the water above it warns');
                 var gBtn = $('<div class="picBtnPanel btn-panel"></div>').appendTo(wrap);
                 $('<div></div>').appendTo(gBtn).actionButton({ text: 'Save Geometry', icon: '<i class="fas fa-save"></i>' }).on('click', function () {
                     var body = { enclosure: {} };
@@ -2733,7 +2738,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         return;
                     }
                     body.outline = ol;
-                    put({ geometry: body }, 'Saved the geometry. It applies from the next check.');
+                    var st = parseFloat(skimTop.val());
+                    put({ geometry: body, water: { skimmerTopIn: isFinite(st) ? st : null } }, 'Saved the geometry. It applies from the next check.');
                 });
                 // the scoring thresholds (an older njsPC has no scoring block and ignores it)
                 if (s.scoring) {
