@@ -1670,6 +1670,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Models and Settings', icon: '<i class="fas fa-sliders"></i>' })
                 .attr('title', 'Copy, edit or retire a model, and the pool geometry and CYA settings. An edit makes a new version of the model, scored apart from the old one.')
                 .on('click', function () { self._showBenchSettings(); });
+            $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Redraw', icon: '<i class="fas fa-pen"></i>' })
+                .attr('title', 'Draws the FC projection lines again with the current bench code: from now, or for every check over the past days. No fit and no score changes.')
+                .on('click', function () { self._showBenchRedraw(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Replay', icon: '<i class="fas fa-backward"></i>' })
                 .attr('title', 'Works the scores out over the past, as if the bench had been running. Replay rows are kept apart from live rows.')
                 .on('click', function () { self._showBenchReplay(); });
@@ -2900,6 +2903,33 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<label></label>').appendTo(row).text('Replay the last');
             days = $('<input type="number" min="7" max="548" step="1">').val(120).css({ width: '5rem' }).appendTo(row);
             $('<span></span>').appendTo(row).text('days (7 to 548)');
+        },
+        // Redraw the FC projection lines (POST /state/autoSwg/bench/redraw[?since=days]): now on the last check's fits, or every check's since then,
+        // each at its own check with its fits and the SWG % then. It changes no fit and no score; the lines show on the History panel and the chart.
+        _showBenchRedraw: function () {
+            var self = this;
+            var days;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchRedraw', { width: '480px', height: 'auto', title: 'Model Bench: Redraw Projections',
+                buttons: [
+                    { text: 'Redraw', icon: '<i class="fas fa-pen"></i>', click: function () {
+                        var n = parseInt(days.val(), 10);
+                        $.pic.modalDialog.closeDialog(this);
+                        var q = n >= 1 && n <= 180 ? '?since=' + n : '';
+                        $.postApiService('/state/autoSwg/bench/redraw' + q, {}, q ? 'Starting the redraw...' : 'Redrawing the projections...', function () {
+                            if (!makeBool(self._benchAcc.attr('data-expanded'))) self._benchAcc[0].expanded(true);
+                            setTimeout(function () { self._loadBench(); }, 1500);
+                        });
+                    } },
+                    { text: 'Cancel', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }
+                ] });
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.9em', marginBottom: '.5rem' })
+                .text('Draws the FC projection of every model again with the current bench code. With 0 days, one new line from now, on the fits of the last check. '
+                    + 'With a number of days, the lines of every check over those days are replaced, each worked out at its own check with the fit it had then, the SWG % then and the data up to it. '
+                    + 'Fits and scores are not touched. It runs in the background on njsPC; reload the History panel when it is done.');
+            var row = $('<div></div>').appendTo(dlg).css({ display: 'flex', alignItems: 'center', gap: '.5rem' });
+            $('<label></label>').appendTo(row).text('Redraw the last');
+            days = $('<input type="number" min="0" max="180" step="1">').val(30).css({ width: '5rem' }).appendTo(row);
+            $('<span></span>').appendTo(row).text('days (0: now only; at most 180)');
         },
         // Every score row as CSV (GET /state/autoSwg/bench/scores?days=548&format=csv; the server names the file).
         _downloadBenchCsv: function () {
