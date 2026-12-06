@@ -376,6 +376,8 @@
             $('<div></div>').appendTo(sec).css({ fontWeight: 'bold' }).text('Water Changes (kept in njsPC until PoolMath can log them)');
             $('<div></div>').appendTo(sec).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0 .35rem 0' })
                 .text('Inches of depth, roughly. Added water (a hose, a fill, an exchange to lower CH) dilutes salt, CYA, CH, TA and FC; water pumped out only lowers the level. Rain and evaporation are worked out from the weather station.');
+            $('<div></div>').appendTo(sec).css({ fontSize: '.85em', color: '#666', margin: '0 0 .35rem 0' })
+                .text('Level readings: pick a mark (a tile line, the skimmer mouth) and log the water against it, + above, - below, in inches. Readings across a few dry days fit the evaporation; readings before and after rain fit how much of the rain reaches the pool (the deck or a roof draining in).');
             self._elWaterLevel = $('<div></div>').appendTo(sec).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0 .35rem 0' });
             var line = $('<div></div>').appendTo(sec).css({ display: 'flex', flexWrap: 'wrap', gap: '.4rem', alignItems: 'center' });
             var now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -383,16 +385,26 @@
             var selKind = $('<select></select>').appendTo(line);
             $('<option value="add"></option>').text('Added').appendTo(selKind);
             $('<option value="remove"></option>').text('Removed').appendTo(selKind);
+            $('<option value="level"></option>').text('Level reading').appendTo(selKind);
             var inInches = $('<input type="number" min="0.1" max="60" step="0.1"></input>').appendTo(line).css({ width: '4.5rem' }).attr('placeholder', 'inches');
+            // a level reading is signed (against your mark); added and removed water is above 0
+            selKind.on('change', function () {
+                if (selKind.val() === 'level') inInches.attr({ min: -36, max: 36, step: 0.05, placeholder: '+/- in' }).attr('title', 'The water against your mark: + above it, - below it (inches).');
+                else inInches.attr({ min: 0.1, max: 60, step: 0.1, placeholder: 'inches' }).attr('title', '');
+            });
             $('<span></span>').appendTo(line).text('in');
             var inNote = $('<input type="text" maxlength="200"></input>').appendTo(line).css({ width: '12rem' }).attr('placeholder', 'note (optional)');
             var btnAdd = $('<div></div>').appendTo(line).actionButton({ text: 'Log It', icon: '<i class="fas fa-plus"></i>' });
             btnAdd.on('click', function () {
                 var inches = parseFloat(inInches.val());
                 var t = new Date(inWhen.val());
+                var isLevel = selKind.val() === 'level';
                 elErr.hide();
-                if (!(inches > 0) || inches > 60 || isNaN(t.getTime())) { elErr.text('Give the date and time and the inches (above 0, at most 60).').show(); return; }
-                $.postApiService('/state/autoSwg/bench/water', { t: t.toISOString(), kind: selKind.val(), inches: inches, note: inNote.val() || undefined }, 'Logging the water change...', function () {
+                if (isNaN(t.getTime())) { elErr.text('Give the date and time.').show(); return; }
+                if (isLevel && (isNaN(inches) || Math.abs(inches) > 36)) { elErr.text('Give the level against your mark in inches (+ above, - below, at most 36).').show(); return; }
+                if (!isLevel && (!(inches > 0) || inches > 60)) { elErr.text('Give the date and time and the inches (above 0, at most 60).').show(); return; }
+                var body = isLevel ? { t: t.toISOString(), kind: 'level', level: inches, note: inNote.val() || undefined } : { t: t.toISOString(), kind: selKind.val(), inches: inches, note: inNote.val() || undefined };
+                $.postApiService('/state/autoSwg/bench/water', body, isLevel ? 'Logging the level reading...' : 'Logging the water change...', function () {
                     inInches.val(''); inNote.val('');
                     self._loadWater();
                 });
@@ -420,6 +432,13 @@
                         + (typeof w.spillInches === 'number' ? ' (water goes over the deck at +' + r2(w.spillInches) + ')' : '') + '.';
                     if (w.forecastAt) txt += ' Next 7 days from the forecast: highest ' + (w.aheadMax >= 0 ? '+' : '') + r2(w.aheadMax) + ' in' + (w.spillAhead ? ', OVER THE DECK from ' + new Date(w.spillAhead).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '') + '.';
                     txt += ' Mean depth ' + r2(w.depth) + ' in.';
+                    // what the level readings fitted: the evaporation scale (dry stretches) and the rain reaching the pool (wet stretches)
+                    var u = w.inUse;
+                    if (u) {
+                        var r2x = function (x) { return typeof x === 'number' ? (Math.round(x * 100) / 100).toFixed(2) : '--'; };
+                        txt += ' Evaporation x' + r2x(u.evapScale) + (typeof u.fittedEvapScale === 'number' ? ' (fitted from ' + u.dryStretches + ' dry stretch' + (u.dryStretches === 1 ? '' : 'es') + (u.fitFromLevels ? '' : ', not used') + ')' : ' (entered; needs level readings over a few dry days)')
+                            + ', rain reaching the pool x' + r2x(u.rainFactor) + (typeof u.fittedRainFactor === 'number' ? ' (fitted from ' + u.wetStretches + ' wet stretch' + (u.wetStretches === 1 ? '' : 'es') + (u.fitFromLevels ? '' : ', not used') + ')' : ' (entered; needs level readings before and after rain)') + '.';
+                    }
                     self._elWaterLevel.text(txt).css({ color: w.spillAhead ? '#b35900' : '#666', fontWeight: w.spillAhead ? 'bold' : '' });
                 }
                 var list = self._elWaterList.empty();
@@ -428,7 +447,7 @@
                 log.forEach(function (e) {
                     var row = $('<div></div>').appendTo(list).css({ display: 'flex', gap: '.6rem', alignItems: 'center', padding: '.1rem 0' });
                     $('<span></span>').appendTo(row).css({ minWidth: '9rem' }).text(new Date(e.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }));
-                    $('<span></span>').appendTo(row).css({ minWidth: '9rem' }).text((e.kind === 'add' ? 'Added ' : 'Removed ') + e.inches + ' in');
+                    $('<span></span>').appendTo(row).css({ minWidth: '9rem' }).text(e.kind === 'level' ? 'Level ' + (e.level >= 0 ? '+' : '') + e.level + ' in' : (e.kind === 'add' ? 'Added ' : 'Removed ') + e.inches + ' in');
                     $('<span></span>').appendTo(row).css({ color: '#666', flex: '1' }).text(e.note || '');
                     $('<i class="fas fa-trash" style="cursor:pointer"></i>').appendTo(row).attr('title', 'Delete this entry').on('click', function () {
                         $.deleteApiService('/state/autoSwg/bench/water/' + encodeURIComponent(e.id), {}, 'Deleting...', function () { self._loadWater(); });

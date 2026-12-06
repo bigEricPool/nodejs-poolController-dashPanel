@@ -1892,12 +1892,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (!w || w.note) { self._elBenchWater.text(w && w.note ? 'Water balance: ' + w.note : '').toggle(!!(w && w.note)); return; }
                 var r1 = function (x) { return typeof x === 'number' ? (Math.round(x * 10) / 10).toFixed(1) : '--'; };
                 var pc = function (x) { return typeof x === 'number' ? ((x - 1) * 100 >= 0 ? '+' : '') + ((x - 1) * 100).toFixed(1) + '%' : '--'; };
-                var evap = 0, rain = 0, n = (w.log || []).length;
+                var evap = 0, rain = 0, n = (w.log || []).filter(function (e) { return e.kind !== 'level'; }).length, nl = (w.log || []).length - n, u = w.inUse;
                 (w.days || []).slice(-7).forEach(function (d) { evap += d.evap || 0; rain += d.rain || 0; });
                 self._elBenchWater.text('Water balance (mean depth ' + r1(w.depth) + ' in): last 7 days rain ' + r1(rain) + ' in, evaporation ' + r1(evap) + ' in, concentration ' + pc(w.factor && w.factor.days7)
                     + ' (30 days ' + pc(w.factor && w.factor.days30) + '); level ' + (w.levelNow >= 0 ? '+' : '') + r1(w.levelNow) + ' in'
                     + (w.forecastAt ? ', highest in the forecast ' + (w.aheadMax >= 0 ? '+' : '') + r1(w.aheadMax) + ' in' + (w.spillAhead ? ' (over the deck from ' + self._benchFmt.when(w.spillAhead) + ')' : '') : ', no saved forecast yet')
-                    + '; ' + n + ' water change' + (n === 1 ? '' : 's') + ' logged (under PoolMath History).').show();
+                    + (u ? '; evaporation x' + (Math.round(u.evapScale * 100) / 100) + (typeof u.fittedEvapScale === 'number' && u.fitFromLevels ? ' (fitted)' : '') + ', rain reaching the pool x' + (Math.round(u.rainFactor * 100) / 100) + (typeof u.fittedRainFactor === 'number' && u.fitFromLevels ? ' (fitted)' : '') : '')
+                    + '; ' + n + ' water change' + (n === 1 ? '' : 's') + ' and ' + nl + ' level reading' + (nl === 1 ? '' : 's') + ' logged (under PoolMath History).').show();
             }, function () { self._elBenchWater.hide(); });
         },
         _renderBenchCyaLine: function (cya) {
