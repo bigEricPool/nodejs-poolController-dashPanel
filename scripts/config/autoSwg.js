@@ -98,6 +98,32 @@
             line = $('<div></div>').appendTo(pnl);
             $('<div></div>').appendTo(line).checkbox({ labelText: 'Scale the Old-Test Raise by the Last Reading', binding: 'bandScaledBias' })
                 .attr('title', 'When your last FC test is more than 2 days old, the SWG runs above the maintenance % (Raise for an Old Test), so a projection that has drifted cannot leave the pool short. With this on, that raise shrinks when your last test was already high: it is full when the last test was at or below the middle of the range and none when it was at the top of it, so a long gap after a high reading does not push FC further above the range. Turn it off for the plain raise.');
+            line = $('<div></div>').appendTo(pnl);
+            $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Shadow Model', binding: 'shadowModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Shadow Model' }],
+                items: [{ val: 'off', desc: 'Off' }, { val: 'model.fc.bench', desc: 'Model Bench (main model)' }], inputAttrs: { style: { width: '13rem' } }
+            }).attr('title', 'Shadow only: at each check, SWG Assist also works out the % range control would have set with this model\'s FC now and burn in place of its own, and records it beside the % it applied. It never sets the SWG. The model\'s numbers are used only when they started from the same FC test, are under 2 hours old and are in range; otherwise the record says why. Needs the Pool Assist plugin with the Model Bench on.');
+            $('<div></div>').appendTo(line).actionButton({ text: 'Shadow Records', icon: '<i class="fas fa-user-secret"></i>' }).css({ marginLeft: '.5rem' })
+                .on('click', function (evt) { evt.preventDefault(); self._showShadow(); });
+            // The active model: SWG Assist keeps deciding (range control, the target, Away protection, the storm response), and this model gives it the FC now
+            // and the burn it decides from. The list fills in from the Model Bench.
+            line = $('<div></div>').appendTo(pnl);
+            self._plActive = $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Active Model', binding: 'activeModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Active Model' }],
+                items: [{ val: 'off', desc: 'Off (the built-in calculation)' }], inputAttrs: { style: { width: '17rem' } }
+            }).attr('title', 'The model SWG Assist takes its FC now and burn from, in place of its built-in calculation. SWG Assist still decides the % (range control, the target, Away protection, the storm response) and applies it; only the numbers it decides from change. At each check the model works them out then, from the newest test. They are used only when they start from that test, come back within a minute, are in range and are within 3 ppm (FC) and the larger of 1.5 ppm/day or the built-in burn (burn) of the built-in calculation; otherwise the Backup Model is asked, then the built-in calculation is used. Choosing a version (pinned) keeps it from moving on when the bench changes the model; the plain choice follows its new versions. Needs the Pool Assist plugin with the Model Bench on. Each check says which one drove it.');
+            $('<div></div>').appendTo(line).actionButton({ text: 'Back to Built-in', icon: '<i class="fas fa-undo"></i>' }).css({ marginLeft: '.5rem' })
+                .attr('title', 'Turn the active model off now: from the next check SWG Assist uses its built-in calculation again.')
+                .on('click', function (evt) { evt.preventDefault(); self._backToBuiltIn(); });
+            line = $('<div></div>').appendTo(pnl);
+            self._plBackup = $('<div></div>').appendTo(line).pickList({
+                bindColumn: 0, displayColumn: 1, labelText: 'Backup Model', binding: 'backupModel',
+                columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Backup Model' }],
+                items: [{ val: 'off', desc: 'None (straight to the built-in calculation)' }, { val: 'model.fc.bench:live', desc: 'a: the bench\'s copy of SWG Assist\'s calculation' }], inputAttrs: { style: { width: '17rem' } }
+            }).attr('title', 'Asked, the same way, when the Active Model\'s numbers cannot be used. Model a, the bench\'s copy of the built-in calculation, is the default. When it cannot be used either, the built-in calculation is.');
+            self._loadModelChoices();
 
             line = $('<div></div>').appendTo(pnl);
             $('<div></div>').appendTo(line).valueSpinner({ canEdit: true, labelText: 'Aim Above Target as the Last Test Ages', binding: 'overshootPpmPerDay', min: 0, max: 0.5, step: 0.05, units: 'ppm per day (0 = aim at the target)', inputAttrs: { style: { width: '3.5rem' } } })
@@ -424,6 +450,7 @@
             self._elAvgConsumption = $('<div></div>').appendTo(results);
             self._elAvgWindow = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666' });
             self._elProjectedFc = $('<div></div>').appendTo(results);
+            self._elControl = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666' }).hide();
             self._elRationaleHeader = $('<div></div>').appendTo(results).css({ fontSize: '.85em', color: '#666', marginTop: '.4rem' }).hide();
             self._elRationale = $('<ul></ul>').appendTo(results).css({ fontSize: '.85em', color: '#666' });
             var resultsBtnPnl = $('<div class="picBtnPanel btn-panel"></div>').appendTo(results);
@@ -833,6 +860,16 @@
         },
         dataBind: function (obj) {
             var self = this;
+            // njsPC keeps no shadow model as ''; the pick list shows that as Off (njsPC stores 'off', not a model id, as ''). The same for the active and backup models.
+            if (obj && typeof obj === 'object') {
+                var off = {};
+                ['shadowModel', 'activeModel', 'backupModel'].forEach(function (k) { if (k in obj && !obj[k]) off[k] = 'off'; });
+                if (!obj.shadowModel) off.shadowModel = 'off';
+                obj = $.extend({}, obj, off);
+                self._boundModels = { activeModel: obj.activeModel, backupModel: obj.backupModel };
+                self._addModelChoice(self._plActive, obj.activeModel);
+                self._addModelChoice(self._plBackup, obj.backupModel);
+            }
             dataBinder.bind(self._pnl, obj);
         },
         _checkNow: function () {
@@ -934,6 +971,8 @@
             self._elAvgConsumption.toggle(hasCalc).text('Average FC consumption: ' + result.avgConsumptionPpmPerDay + ' ppm/day');
             self._elAvgWindow.toggle(hasCalc).text(self._describeAvgWindow(result));
             var fcRange = (result.details || {}).projectedFcRange;
+            var ctl = (result.details || {}).control;
+            self._elControl.toggle(hasCalc && !!ctl).text(self._describeControl(ctl)).css({ color: ctl && !ctl.model ? '#a60' : '#666' });
             self._elProjectedFc.toggle(hasCalc).text('Projected current FC: ' + result.projectedCurrentFc + ' ppm' + (hasCalc && fcRange ? ' (the next test is likely to read ' + fcRange.low.toFixed(1) + ' to ' + fcRange.high.toFixed(1) + ' ppm, about 90%; that is the variation to expect from the test itself and from day-to-day consumption)' : ''))
                 .attr('title', fcRange ? (fcRange.basis === 'history' ? 'The projection plus or minus how far it has recently missed the tests that followed it (' + fcRange.intervals + ' intervals in the last 90 days), a little wider for an older reading. The Projection Accuracy report shows how often this range actually held for your pool.' : 'Too few intervals in the last 90 days to measure how far the projection misses, so a typical value was used.') : '');
             // A newer check exists (unapplied) whenever it's later than the last apply, or
@@ -1573,6 +1612,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     + 'The band is the 90% miss range: the next test reads within this many ppm of the projection 9 times in 10, so a narrower band is better. '
                     + 'Live rows were scored as each test arrived and decide; replay rows were worked out afterwards over the past and are only a quick early read.');
             self._elBenchStatus = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
+            // the Pool Assist plugin the bench runs in (njsPC GET /app/plugins/pool-assist): what is loaded, how long it held njsPC, failures
+            self._elBenchPlugin = $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.15rem 0' });
             self._elBenchCoverage = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
             self._elBenchCya = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' });
             self._elBenchWater = $('<div></div>').appendTo(pnl).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0' }).hide();
@@ -1588,14 +1629,25 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 sel.on('change', function () { self._renderBenchTables(); });
                 return sel;
             };
-            self._selBenchLive = pick('Live rows', [['all', 'All time, next test'], ['last90', 'Last 90 days, next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'all');
+            var pickLine = $('<div></div>').appendTo(pnl).css({ margin: '.6rem 0 .2rem 0', fontSize: '.9em' });
+            self._benchPickBox(pickLine, function () { self._renderBenchTables(); });
+            $('<span></span>').appendTo(pickLine).css({ fontSize: '.85em', color: '#888', marginLeft: '.5rem' }).text('the letters of the models to show, e.g. a c f; blank: all');
+            self._selBenchLive = pick('Live rows (scored as the tests came in)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
+            $('<span></span>').text('over').css({ margin: '0 .4rem' }).insertAfter(self._selBenchLive);
+            self._selBenchPeriod = $('<select></select>').css({ fontSize: '.9em' }).insertAfter(self._selBenchLive.next());
+            self._benchPeriods.forEach(function (it) { $('<option></option>').attr('value', it[0]).text(it[1]).appendTo(self._selBenchPeriod); });
+            self._selBenchPeriod.val('d90').on('change', function () { self._renderBenchTables(); });
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
-            self._selBenchReplay = pick('Replay rows', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
+            self._selBenchReplay = pick('Replay rows (worked out over the past)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
             self._elBenchReplay = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
-                .text('Band: the 90% miss range (±ppm). 5% to 95%: test minus projection, so a lopsided range shows a skew. vs live: the mean difference in absolute miss against the SWG Assist projection on the same tests (negative: this model misses less), ± its standard error, and how often it came out better in resampling. '
-                    + 'Own band: the band this model would show from its last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. Click a row for its last misses and its band by gap.');
-            // flagged pairs (njsPC scoreFlags): kept, but out of the bands and the comparison with live; the thresholds come with the scoreboard
+                .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. Scored (live rows): how many of the FC tests in the period after this version was first fitted it scored; fewer, in red, means checks were missed. An earlier version scored in the period shows on its own line under the model. '
+                    + 'Bias: the mean miss; positive means the tests came in higher than projected (the model expects more burn than there was), negative the other way. '
+                    + 'vs a: the mean difference in the size of the miss against model a, SWG Assist' + Q + 's own calculation, on the same tests (negative: this model misses less), ± its standard error; P(better): how often it came out better in resampling. '
+                    + 'Recent: the band from this model' + Q + 's last 30 misses. Revised: the same scores redone with the CYA path corrected by a later CYA test, for tuning only; the verdict stays with the scores as made. '
+                    + 'Live rows: each model as it stood at the check before the test. Replay rows are worked out the same way, from the data cut at each check, but from the data as logged now: an entry logged late, or data filled in or corrected afterwards, counts as if it was known then, and today' + Q + 's bench code is used. '
+                    + 'The tables sort by band, the projection' + Q + 's error; they do not show what matters for the pool, the time FC stays in range and how smooth it is (the simulations and the shadow records do). Click a row for its last misses and its band by gap.');
+            // flagged pairs (njsPC scoreFlags): kept, but out of the bands and the comparison with model a; the thresholds come with the scoreboard
             self._elBenchFlagsNote = $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '0 0 .4rem .25rem' });
             var btnPnl = $('<div class="picBtnPanel btn-panel"></div>').appendTo(pnl);
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Refresh', icon: '<i class="fas fa-rotate"></i>' })
@@ -1603,12 +1655,18 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Projections Chart', icon: '<i class="fas fa-chart-line"></i>' })
                 .attr('title', 'Each model\'s projected FC against the FC tests.')
                 .on('click', function () { self._showBenchChart(); });
+            $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Compare Models', icon: '<i class="fas fa-scale-balanced"></i>' })
+                .attr('title', 'Every model on the same tests against the main model, and what each single setting is worth (the pairs of models that differ in only that).')
+                .on('click', function () { self._showBenchCompare(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'CYA Path', icon: '<i class="fas fa-chart-area"></i>' })
                 .attr('title', 'The CYA the bench assumes between tests: the path, the tests and how it took them, the stabilizer additions, the rain dilution.')
                 .on('click', function () { self._showBenchCya(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Water Balance', icon: '<i class="fas fa-flask"></i>' })
                 .attr('title', 'The pH and CSI between tests, each pH model\'s scores, the acid advice, and each acid dose against the chemistry.')
                 .on('click', function () { self._showBenchChem(); });
+            $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Model Parameters', icon: '<i class="fas fa-list-check"></i>' })
+                .attr('title', 'The model\'s parameters, read only, for sanity checks: the apparent volume against the entered gallons, depth, rain and evaporation, cell output, salt sensor offset, the fitted burn and pH constants.')
+                .on('click', function () { self._showBenchParams(); });
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Models and Settings', icon: '<i class="fas fa-sliders"></i>' })
                 .attr('title', 'Copy, edit or retire a model, and the pool geometry and CYA settings. An edit makes a new version of the model, scored apart from the old one.')
                 .on('click', function () { self._showBenchSettings(); });
@@ -1647,9 +1705,18 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _loadBench: function () {
             var self = this, f = self._benchFmt;
             self._elBenchStatus.text('Loading the scoreboard...');
-            $.getApiService('/state/autoSwg/bench', null, function (b) {
+            self._loadBenchPlugin();
+            self._benchGet('/state/autoSwg/bench', function (b) {
                 self._bench = b || {};
                 b = self._bench;
+                if (b.pending) {
+                    // just after njsPC or the plugin started, while a long job runs: the scoreboard fills in when it finishes
+                    var q = b.queue || {}, rp = b.replay || {};
+                    self._elBenchStatus.text('The scoreboard is being worked out' + (q.running ? ' after the ' + q.running + ' running now' : '') + (rp.running ? ' (replay ' + (rp.done || 0) + ' of ' + (rp.total || '?') + ')' : '') + '. It fills in when that finishes.');
+                    clearTimeout(self._benchPoll);
+                    self._benchPoll = setTimeout(function () { if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench(); }, 5000);
+                    return;
+                }
                 var parts = [b.enabled === false ? 'The bench is off (Models and Settings turns it on).' : 'The bench is on.'];
                 parts.push('Last fit at a check: ' + (b.lastCheck ? f.when(b.lastCheck) : 'none since njsPC started') + '.');
                 parts.push('Last scoring: ' + (b.lastScored ? f.when(b.lastScored) : 'none since njsPC started') + '.');
@@ -1664,6 +1731,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var missing = [];
                     if (c.weatherSource === false) missing.push('weather');
                     if (c.waterTempSource === false) missing.push('water temperature');
+                    if (c.solarTempSource === false) missing.push('solar sensor');
                     if (c.pumpSource === false) missing.push('pump');
                     self._elBenchCoverage.text('Inputs over the last 14 days (' + c.hours + ' h): sun ' + f.pct(c.sun) + ', SWG output from its log ' + f.pct(c.genLog) + ' (any source ' + f.pct(c.genAny) + '), water temperature ' + f.pct(c.temp) + ', pump ' + f.pct(c.pump) + '.'
                         + (missing.length ? ' Not connected: ' + missing.join(', ') + '; the models that need them report the input as missing.' : '')
@@ -1674,7 +1742,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 self._loadBenchWater();
                 self._renderBenchChemLine(b.chem);
                 var sc = b.scoring;
-                self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with live: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
+                self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with model a: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
                     + '% of the hours with every input), or an implausible projection (below zero, or above the reading before plus the chlorine credited). A gap band shows its band from ' + sc.minGapN + ' pairs on.' : '');
                 self._renderBenchTables();
                 // While a replay runs, follow it (only while the bench is open on the page).
@@ -1682,7 +1750,139 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (r.running) self._benchPoll = setTimeout(function () {
                     if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench();
                 }, 5000);
+            }, function (status) {
+                if (status === 503) self._elBenchStatus.text('The Model Bench is not loaded: the Pool Assist plugin is not running in njsPC (see the line below). SWG Assist works without it.');
+                else if (status === 404) self._elBenchStatus.text('This njsPC has no Model Bench.');
+                else self._elBenchStatus.text('The scoreboard could not be loaded' + (status ? ' (HTTP ' + status + ')' : '') + '.');
             });
+        },
+        // The plugin's own status (quiet: an njsPC without the plugin host has no such route, and the line stays empty).
+        _loadBenchPlugin: function () {
+            var self = this, f = self._benchFmt;
+            self._benchGet('/app/plugins/pool-assist', function (p) {
+                if (!p) { self._elBenchPlugin.text(''); return; }
+                var parts = [];
+                if (p.loaded) {
+                    var m = p.manifest || {};
+                    parts.push('Pool Assist ' + (m.version || '?') + (m.commit ? ' (' + String(m.commit).substring(0, 8) + ')' : '') + ' loaded ' + f.when(p.loadedAt) + (p.reloads ? ', ' + p.reloads + ' reload' + (p.reloads === 1 ? '' : 's') : '') + '.');
+                }
+                else parts.push('Pool Assist is not loaded' + (p.disabled ? ': ' + p.disabled : '') + '.');
+                var pl = p.plugin || {}, q = pl.queue || {};
+                if (q.running) parts.push('Working: ' + q.running + (q.waiting && q.waiting.length ? ', then ' + q.waiting.join(', ') : '') + '.');
+                if (p.eventLoop) parts.push('njsPC event loop: longest delay ' + p.eventLoop.maxMs + ' ms since start.');
+                if (p.worstBlock) parts.push('Longest plugin call: ' + p.worstBlock.what + ', ' + p.worstBlock.ms + ' ms (' + f.when(p.worstBlock.at) + ').');
+                if (p.failuresLast10Min) parts.push(p.failuresLast10Min + ' failure' + (p.failuresLast10Min === 1 ? '' : 's') + ' in the last 10 minutes.');
+                if (p.heap && p.heap.restartAdvised) parts.push('Memory has grown ' + p.heap.grownMb + ' MB over its reloads: restart njsPC when convenient.');
+                self._elBenchPlugin.text(parts.join('  '));
+                if (p.lastError) $('<span></span>').css({ color: '#c0392b', marginLeft: '.4rem' }).text('Last plugin error: ' + p.lastError).appendTo(self._elBenchPlugin);
+            }, function () { self._elBenchPlugin.text(''); });
+        },
+        // The model's parameters, read only (GET /state/autoSwg/bench/parameters): value, source, how many points and their spread, and a note.
+        _showBenchParams: function () {
+            var self = this;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchParams', { width: '760px', height: 'auto', title: 'Model Bench: Model Parameters',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', marginBottom: '.5rem' })
+                .text('Read only, for sanity checks. Entered: a setting. Measured: from the logs as they are. Fitted: a model\'s fit. n is how many points stand behind a value, and ± half the spread of the middle of them. '
+                    + 'Nothing here changes a model or the SWG %.');
+            var body = $('<div></div>').appendTo(dlg).text('Loading...');
+            var mods = $('<div></div>').appendTo(dlg).css({ marginTop: '.8rem' });
+            self._loadBenchModules(mods);
+            var names = {
+                gallons: 'Volume entered', poolMathGallons: 'PoolMath volume', apparentVolumeSalt: 'Apparent volume (salt additions)', apparentVolumeStabilizer: 'Apparent volume (stabilizer additions)',
+                area: 'Surface area', meanDepth: 'Mean depth', spillMargin: 'Room before a spill', rainKPhysical: 'Rain dilution, physical', rainKInUse: 'Rain dilution in use',
+                evapScale: 'Evaporation scale', concentration7d: 'Concentration over 7 days', concentration30d: 'Concentration over 30 days', cellPpmPerHour: 'Cell output',
+                saltSensorOffset: 'Salt sensor offset', acidStrength: 'Acid strength the doses imply', burnMain: 'FC burn fit (main model)'
+            };
+            self._benchGet('/state/autoSwg/bench/parameters', function (r) {
+                body.empty();
+                var p = (r && r.params) || {};
+                var tbl = $('<table></table>').appendTo(body).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Parameter', 'Value', 'Source', 'n', 'Note'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                Object.keys(p).forEach(function (k) {
+                    var x = p[k] || {};
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    var v = typeof x.value === 'number' ? (Math.abs(x.value) >= 1000 ? Math.round(x.value).toLocaleString() : String(x.value)) : (typeof x.value === 'string' ? x.value : '--');
+                    if (typeof x.spread === 'number') v += ' ±' + (Math.abs(x.spread) >= 1000 ? Math.round(x.spread).toLocaleString() : (Math.round(x.spread * 100) / 100));
+                    if (x.unit) v += ' ' + x.unit;
+                    $('<td></td>').appendTo(tr).text(names[k] || (k.indexOf('ph_') === 0 ? 'pH model ' + k.substring(3) : k)).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(v).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(x.source || '').css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(typeof x.n === 'number' ? x.n : '').css({ padding: '.2rem .3rem' });
+                    var note = $('<td></td>').appendTo(tr).text(x.note || '').css({ padding: '.2rem .3rem', color: '#666' });
+                    if (Array.isArray(x.detail) && x.detail.length) {
+                        var lines = x.detail.map(function (d) {
+                            return self._benchFmt.day(d.t) + ': ' + (typeof d.gallons === 'number' ? Math.round(d.gallons).toLocaleString() + ' gal (' + d.before + ' to ' + d.after + ', rise ' + d.rise + ')' : (d.skipped || ''));
+                        });
+                        $('<div></div>').appendTo(note).css({ fontSize: '.9em', color: '#888' }).text(lines.join('; '));
+                    }
+                });
+                if (r && r.at) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginTop: '.4rem' }).text('Worked out ' + self._benchFmt.when(r.at) + ', with the scoreboard after each check and scoring.');
+            }, function (status) { body.text(status === 503 ? 'The Model Bench is not loaded.' : status === 404 ? 'This njsPC has no model parameters (an older bench).' : 'The parameters could not be loaded.'); });
+        },
+        // SWG Assist's shadow model records (GET /state/autoSwg/shadow): each check's applied % beside the % the chosen model's numbers would have given,
+        // with both FC-now and burn figures, or why the model's numbers were not used. Read only.
+        _showShadow: function () {
+            var self = this;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgShadow', { width: '900px', height: 'auto', title: 'SWG Assist: Shadow Model Records',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', marginBottom: '.5rem' })
+                .text('Shadow only: nothing here set the SWG. Applied is the % SWG Assist worked out with its own projection; Shadow is what range control would have set with the model\'s FC now and burn. Newest first, the last 30 days.');
+            var body = $('<div></div>').appendTo(dlg).text('Loading...');
+            var n2 = self._benchFmt.n2;
+            self._benchGet('/state/autoSwg/shadow?days=30', function (r) {
+                body.empty();
+                var recs = ((r && r.records) || []).slice().reverse();
+                var used = recs.filter(function (x) { return typeof x.pct === 'number'; });
+                var diffs = used.map(function (x) { return Math.abs(x.pct - x.appliedPct); });
+                var mean = diffs.length ? diffs.reduce(function (a, b) { return a + b; }, 0) / diffs.length : undefined;
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', fontSize: '.9em', marginBottom: '.3rem' })
+                    .text('Model now: ' + (r && r.model ? r.model : 'off') + '. ' + recs.length + ' checks, ' + used.length + ' with the model\'s numbers'
+                        + (typeof mean === 'number' ? ', the shadow % ' + mean.toFixed(1) + ' points from the applied % on average' : '') + '.');
+                if (!recs.length) { $('<div></div>').appendTo(body).text('No records yet. Choose a Shadow Model and save; a record is written at each check.'); return; }
+                var tbl = $('<table></table>').appendTo(body).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Check', 'Applied', 'Shadow', 'FC now (own / model)', 'Burn ppm/day (own / model)', 'Model run', 'Note'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                recs.forEach(function (x) {
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    var td = function (t, css) { return $('<td></td>').appendTo(tr).text(t).css($.extend({ padding: '.2rem .3rem', whiteSpace: 'nowrap' }, css || {})); };
+                    td(self._benchFmt.when(x.at));
+                    td(typeof x.appliedPct === 'number' ? x.appliedPct + '%' + (x.appliedMode ? ' (' + x.appliedMode + ')' : '') : '--');
+                    td(typeof x.pct === 'number' ? x.pct + '%' + (x.mode ? ' (' + x.mode + ')' : '') : '--', { fontWeight: typeof x.pct === 'number' && x.pct !== x.appliedPct ? 'bold' : '' });
+                    td(n2(x.builtInFcNow) + ' / ' + n2(x.fcNow));
+                    td(n2(x.builtInBurnPerDay) + ' / ' + n2(x.burnPerDay));
+                    td(x.run ? self._benchFmt.when(x.run) + (x.basis ? ' ' + x.basis : '') : '');
+                    td(x.fallback ? 'not used: ' + x.fallback : '', { whiteSpace: 'normal', color: '#c0392b' });
+                });
+            }, function (status) { body.text(status === 404 ? 'This njsPC has no shadow model (an older build).' : 'The shadow records could not be loaded.'); });
+        },
+        // The modules (njsPC's capability registry, GET /app/plugins/capabilities): every source, model and controller njsPC and the plugin registered,
+        // whether it is available and why not, and what it needs. Answered by njsPC itself, so it shows while the plugin is not loaded.
+        _loadBenchModules: function (el) {
+            var self = this;
+            el.text('Loading the modules...');
+            self._benchGet('/app/plugins/capabilities', function (r) {
+                el.empty();
+                var caps = (r && r.capabilities) || [];
+                $('<div></div>').appendTo(el).css({ fontWeight: 'bold', fontSize: '.9em', marginBottom: '.2rem' })
+                    .text('Modules: ' + caps.filter(function (c) { return c.available; }).length + ' of ' + caps.length + ' available');
+                $('<div></div>').appendTo(el).css({ fontSize: '.8em', color: '#666', marginBottom: '.3rem' })
+                    .text('Sources supply data, models turn it into projections, the bench scores the models, and SWG Assist sets the %. A module is available when the sources it needs are.');
+                var tbl = $('<table></table>').appendTo(el).css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em' });
+                var head = $('<tr></tr>').appendTo(tbl);
+                ['Module', 'Kind', 'From', 'Version', 'Available', 'Needs'].forEach(function (h) { $('<th></th>').appendTo(head).text(h).css({ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '.2rem .3rem' }); });
+                caps.forEach(function (c) {
+                    var tr = $('<tr></tr>').appendTo(tbl);
+                    $('<td></td>').appendTo(tr).text(c.label || c.id).attr('title', c.id).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.kind).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.owner === 'pool-assist' ? 'Pool Assist' : c.owner).css({ padding: '.2rem .3rem', whiteSpace: 'nowrap' });
+                    $('<td></td>').appendTo(tr).text(c.version).css({ padding: '.2rem .3rem' });
+                    $('<td></td>').appendTo(tr).text(c.available ? 'yes' : 'no: ' + (c.reason || 'not available')).css({ padding: '.2rem .3rem', color: c.available ? '' : '#c0392b' });
+                    var needs = (c.needs || []).map(function (n) { return n.id + (n.optional ? ' (optional)' : '') + (n.met ? '' : ' - ' + (n.reason || 'missing')); });
+                    $('<td></td>').appendTo(tr).text(needs.join('; ')).css({ padding: '.2rem .3rem', color: '#666', fontSize: '.9em' });
+                });
+            }, function (status) { el.text(status === 404 ? 'This njsPC has no module list (an older build).' : 'The module list could not be loaded.'); });
         },
         // The water balance (read only): rain and evaporation lately, the concentration change, the level, the forecast's level ahead. Water changes
         // are logged under PoolMath History.
@@ -1692,12 +1892,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (!w || w.note) { self._elBenchWater.text(w && w.note ? 'Water balance: ' + w.note : '').toggle(!!(w && w.note)); return; }
                 var r1 = function (x) { return typeof x === 'number' ? (Math.round(x * 10) / 10).toFixed(1) : '--'; };
                 var pc = function (x) { return typeof x === 'number' ? ((x - 1) * 100 >= 0 ? '+' : '') + ((x - 1) * 100).toFixed(1) + '%' : '--'; };
-                var evap = 0, rain = 0, n = (w.log || []).length;
+                var evap = 0, rain = 0, n = (w.log || []).filter(function (e) { return e.kind !== 'level'; }).length, nl = (w.log || []).length - n, u = w.inUse;
                 (w.days || []).slice(-7).forEach(function (d) { evap += d.evap || 0; rain += d.rain || 0; });
                 self._elBenchWater.text('Water balance (mean depth ' + r1(w.depth) + ' in): last 7 days rain ' + r1(rain) + ' in, evaporation ' + r1(evap) + ' in, concentration ' + pc(w.factor && w.factor.days7)
                     + ' (30 days ' + pc(w.factor && w.factor.days30) + '); level ' + (w.levelNow >= 0 ? '+' : '') + r1(w.levelNow) + ' in'
                     + (w.forecastAt ? ', highest in the forecast ' + (w.aheadMax >= 0 ? '+' : '') + r1(w.aheadMax) + ' in' + (w.spillAhead ? ' (over the deck from ' + self._benchFmt.when(w.spillAhead) + ')' : '') : ', no saved forecast yet')
-                    + '; ' + n + ' water change' + (n === 1 ? '' : 's') + ' logged (under PoolMath History).').show();
+                    + (u ? '; evaporation x' + (Math.round(u.evapScale * 100) / 100) + (typeof u.fittedEvapScale === 'number' && u.fitFromLevels ? ' (fitted)' : '') + ', rain reaching the pool x' + (Math.round(u.rainFactor * 100) / 100) + (typeof u.fittedRainFactor === 'number' && u.fitFromLevels ? ' (fitted)' : '') : '')
+                    + '; ' + n + ' water change' + (n === 1 ? '' : 's') + ' and ' + nl + ' level reading' + (nl === 1 ? '' : 's') + ' logged (under PoolMath History).').show();
             }, function () { self._elBenchWater.hide(); });
         },
         _renderBenchCyaLine: function (cya) {
@@ -1714,15 +1915,21 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var a = cya.advice;
             if (a && a.due && a.reason) self._elBenchAdvice.text('ℹ CYA test advised: ' + a.reason).show();
         },
-        // The scoreboard tables: live rows (the view picked) and replay rows, band widths first.
+        // The periods the live figures and the comparisons are worked out for.
+        _benchPeriods: [['d30', 'the last 30 days'], ['d60', 'the last 60 days'], ['d90', 'the last 90 days'], ['d180', 'the last 180 days'], ['all', 'all time']],
+        // The scoreboard tables: live rows (the view and period picked) and replay rows, band widths first.
         _renderBenchTables: function () {
             var self = this, f = self._benchFmt;
             var b = self._bench || {};
             var vs = Array.isArray(b.variants) ? b.variants : [];
-            var liveView = self._selBenchLive.val(), replayView = self._selBenchReplay.val();
+            var liveView = self._selBenchLive.val(), replayView = self._selBenchReplay.val(), period = self._selBenchPeriod ? self._selBenchPeriod.val() : 'all';
+            // a model's live figures over the period (an older bench has one set: all time, or the last 90 days)
+            var livePeriod = function (v) { var p = v.live && v.live[period]; return p && p.next ? p : undefined; };
             var pickBlock = function (v, replay) {
                 if (replay) return v.replay ? v.replay[replayView] : undefined;
-                return v.live ? v.live[liveView] : undefined;
+                var p = livePeriod(v);
+                if (p) return p[liveView];
+                return v.live ? v.live[liveView === 'next' ? (period === 'd90' ? 'last90' : 'all') : liveView] : undefined;
             };
             // the 4-7 day band; below the pairs a band needs, the count and the server's note in its place (and the flagged pairs left out of it)
             var gap47 = function (blk) {
@@ -1735,7 +1942,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var build = function (target, replay) {
                 target.empty();
                 var rows = vs.map(function (v) { return { v: v, blk: pickBlock(v, replay) || { n: 0 } }; })
-                    .filter(function (x) { return !(replay && x.v.kind === 'live'); });
+                    .filter(function (x) { return !(replay && x.v.kind === 'live') && self._benchShown(x.v.id); });
                 // the live projection first, then the narrowest band; models with no scores yet, then retired ones, last
                 rows.sort(function (a, c) {
                     var ka = a.v.retired ? 3 : a.v.kind === 'live' ? 0 : a.blk.n > 0 ? 1 : 2, kc = c.v.retired ? 3 : c.v.kind === 'live' ? 0 : c.blk.n > 0 ? 1 : 2;
@@ -1748,20 +1955,25 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         .text(replay ? 'No replay rows for this view. Replay works the scores out over the past.' : 'No live scores for this view yet: each model is scored when a new FC test arrives, with the fit it froze at the last check before it.');
                     if (replay) return;
                 }
-                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right'], ['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs live', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Own band', 'right']];
+                var baseTag = (b.baseline && b.baseline.tag) || 'a';
+                var cols = [['Model', 'left'], ['Band', 'right'], ['5% to 95%', 'right'], ['n', 'right']].concat(replay ? [] : [['Scored', 'right']])
+                    .concat([['Excluded', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['vs ' + baseTag + ' (built-in)', 'right'], ['P(better)', 'right'], ['4-7 d band', 'right'], ['Recent (last 30)', 'right']]);
                 if (!replay) cols.push(['Revised (tuning only)', 'right']);
+                var colAt = function (name) { for (var c = 0; c < cols.length; c++) if (cols[c][0] === name || cols[c][0].indexOf(name) === 0) return c; return -1; };
+                var vsIdx = colAt('vs '), pIdx = colAt('P(better)'), scoredIdx = colAt('Scored');
                 var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.3rem' }).appendTo(target);
                 var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
                 cols.forEach(function (c) { $('<th></th>').text(c[0]).css({ textAlign: c[1], padding: '.2rem .5rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); });
                 var body = $('<tbody></tbody>').appendTo(tbl);
                 rows.forEach(function (x) {
-                    var v = x.v, blk = x.blk, pd = blk.vsLive || {};
-                    var isLive = v.kind === 'live';
+                    var v = x.v, blk = x.blk, pd = blk.vsBase || blk.vsLive || {};
+                    var isLive = v.kind === 'live', isBase = b.baseline && v.id === b.baseline.id;
                     var name = (v.label || v.id) + '  (' + v.id + ' v' + v.version + (v.retired ? ', retired' : '') + ')';
-                    var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0), self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
-                        isLive ? '' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
-                        isLive ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
-                        gap47(blk), replay ? '--' : f.band(v.ownBand)];
+                    var lp = replay ? undefined : livePeriod(v), tests = lp && lp.tests;
+                    var cells = [name, f.band(blk.halfWidth90), blk.n ? f.signed(blk.p5) + ' to ' + f.signed(blk.p95) : '--', String(blk.n || 0)].concat(replay ? [] : [tests ? tests.scored + ' of ' + tests.due : '--']).concat([self._benchExcluded(blk), f.n2(blk.mae), f.signed(blk.bias),
+                        isBase ? 'baseline' : pd.note ? 'not compared' : (typeof pd.meanDiff === 'number' ? f.signed(pd.meanDiff) + ' ± ' + f.n2(pd.se) + ' (' + pd.n + ')' : '--'),
+                        isBase ? '' : (typeof pd.pBetter === 'number' ? Math.round(pd.pBetter * 100) + '%' : '--'),
+                        gap47(blk), replay ? '--' : f.band(v.ownBand)]);
                     if (!replay) {
                         var rv = v.revised;
                         cells.push(rv && rv.n ? f.band(rv.halfWidth90) + ' (as scored ' + f.band(rv.asScored && rv.asScored.halfWidth90) + ', ' + rv.n + ')' : '--');
@@ -1772,24 +1984,134 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     cells.forEach(function (val, i) {
                         var td = $('<td></td>').css({ textAlign: cols[i][1], padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr);
                         // the model: its label, and its id and version in small type under it (keeps the column narrow)
-                        if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').text(v.label || v.id))
-                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(v.id + ' v' + v.version + (v.retired ? ', retired' : '')));
+                        if (i === 0) td.css({ whiteSpace: 'normal', minWidth: '12rem' }).append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' \u00b7 ' : '') + 'v' + v.version + (v.retired ? ', retired' : '')))
+                            .attr('title', 'Model id ' + v.id + ' (the name its scores are kept under)');
                         else td.text(val);
-                        if (i === 7 && pd.note) td.attr('title', pd.note).css({ color: '#888' });
+                        if (i === vsIdx && pd.note) td.attr('title', pd.note).css({ color: '#888' });
+                        // fewer scored than due: checks were missed (njsPC down, the plugin not loaded, inputs missing), so tests went unscored
+                        if (i === scoredIdx && tests) td.attr('title', (tests.since ? 'This version was first fitted ' + f.when(tests.since) + '. ' : '') + tests.due + ' FC tests in the period after that; '
+                            + (tests.due - tests.scored > 0 ? (tests.due - tests.scored) + ' were not scored (no fit from a check before them: njsPC down, the plugin not loaded, or inputs missing).' : 'every one was scored.'))
+                            .css({ color: tests.scored < tests.due ? '#c0392b' : '' });
+                        // the earlier versions scored in the period, a line each under the model
+                        if (i === 0 && lp && Array.isArray(lp.earlier) && lp.earlier.length) lp.earlier.forEach(function (e) {
+                            $('<div></div>').appendTo(td).css({ fontSize: '.8em', fontWeight: 'normal', color: '#888' })
+                                .text('v' + e.version + ', ' + f.day(e.from) + ' to ' + f.day(e.to) + ': ' + e.n + ' test' + (e.n === 1 ? '' : 's') + (e.n ? ', MAE ' + f.n2(e.mae) + ', bias ' + f.signed(e.bias) + ', band ' + f.band(e.halfWidth90) : ''))
+                                .attr('title', 'An earlier version of this model, scored in the period before it was changed; its tests are not in the row above.');
+                        });
                     });
-                    if (!isLive && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(8).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
+                    if (!isBase && pd.n >= 2 && typeof pd.pBetter === 'number') tr.children().eq(pIdx).css({ color: pd.pBetter >= 0.9 ? '#2a7' : pd.pBetter <= 0.1 ? '#c0392b' : '' });
                     tr.on('click', function () { self._showBenchVariant(v, blk, replay); });
                 });
-                var notCompared = rows.map(function (x) { return x.blk.vsLive && x.blk.vsLive.note; }).filter(function (n) { return !!n; })[0];
-                if (notCompared) $('<div></div>').appendTo(target).css({ fontSize: '.8em', color: '#888', margin: '0 0 .3rem .25rem' }).text('vs live: ' + notCompared + '.');
+                var notCompared = rows.map(function (x) { var p = x.blk.vsBase || x.blk.vsLive; return p && p.note && p.note !== 'this is the baseline' ? p.note : ''; }).filter(function (n) { return !!n; })[0];
+                if (notCompared) $('<div></div>').appendTo(target).css({ fontSize: '.8em', color: '#888', margin: '0 0 .3rem .25rem' }).text('vs ' + baseTag + ': ' + notCompared + '.');
             };
             build(self._elBenchLive, false);
             build(self._elBenchReplay, true);
         },
+        // The comparisons between models (the scoreboard's `comparisons`, AutoSwgBenchCompare.ts in the plugin): every current model on the same tests
+        // against the main model, and each pair of models that differ in one setting on the tests both have. Live rows or replay rows.
+        _benchVerdicts: {
+            better: ['better', '#2a7'], worse: ['worse', '#c0392b'], same: ['no real difference', '#888'], unclear: ['can\'t tell yet', ''], few: ['too few tests', '#999']
+        },
+        _showBenchCompare: function () {
+            var self = this, f = self._benchFmt;
+            var b = self._bench || {}, cmp = b.comparisons;
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchCompare', { width: '920px', height: 'auto', title: 'Model Bench: Compare Models',
+                buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
+            if (!cmp) { $('<div></div>').appendTo(dlg).text(b.variants ? 'This Pool Assist plugin has no model comparisons (an older build).' : 'Open the Model Bench first so the scoreboard is loaded.'); return; }
+            var vd = cmp.verdict || {};
+            var lbl = {};
+            (b.variants || []).forEach(function (v) { lbl[v.id] = v.label || v.id; });
+            var name = function (id) { return lbl[id] || id; };
+            var tagged = function (id) { var t = self._benchTagOf(id); return (t ? t + ': ' : '') + name(id); };
+            var verdictCell = function (td, p) {
+                var x = self._benchVerdicts[p && p.verdict] || ['--', ''];
+                td.text(x[0]).css({ color: x[1], fontWeight: p && (p.verdict === 'better' || p.verdict === 'worse') ? 'bold' : '' });
+            };
+            var diffText = function (p) { return p && typeof p.meanDiff === 'number' ? f.signed(p.meanDiff) + ' ± ' + f.n2(p.se) : '--'; };
+            var line = $('<div></div>').appendTo(dlg).css({ marginBottom: '.4rem' });
+            $('<label></label>').appendTo(line).text('Rows ').css({ marginRight: '.3rem' });
+            var sel = $('<select></select>').appendTo(line);
+            [['replay', 'Replay rows (worked out over the past)'], ['live', 'Live rows (scored as the tests came in)']].forEach(function (o) { $('<option></option>').attr('value', o[0]).text(o[1]).appendTo(sel); });
+            // the live comparisons over a period (an older bench has one, all time)
+            $('<span></span>').appendTo(line).text(' over ').css({ margin: '0 .3rem' });
+            var selP = $('<select></select>').appendTo(line);
+            self._benchPeriods.forEach(function (it) { $('<option></option>').attr('value', it[0]).text(it[1]).appendTo(selP); });
+            selP.val(self._selBenchPeriod ? self._selBenchPeriod.val() : 'd90');
+            var liveOf = function () { var l = cmp.live || {}; return l.sameTests ? l : (l[selP.val()] || {}); };
+            var liveN = liveOf().sameTests ? liveOf().sameTests.n : 0;
+            sel.val(liveN >= (vd.minN || 8) ? 'live' : 'replay');
+            var showP = function () { selP.toggle(sel.val() === 'live'); selP.prev().toggle(sel.val() === 'live'); };
+            showP();
+            selP.on('change', function () { render(); });
+            self._benchPickBox($('<span></span>').appendTo(line).css({ marginLeft: '1rem' }), function () { render(); });
+            $('<span></span>').appendTo(line).css({ fontSize: '.85em', color: '#888', marginLeft: '.4rem' }).text('the main model is always shown; a pair is shown when both are picked');
+            $('<div></div>').appendTo(dlg).css({ fontSize: '.8em', color: '#666', marginBottom: '.5rem' })
+                .text('Here every model is compared against the main model (' + (self._benchTagOf(b.main) ? self._benchTagOf(b.main) + ': ' : '') + (lbl[b.main] || b.main || '--') + '), not against model a as on the scoreboard. At the next test, with the weather that happened; flagged pairs left out. Difference: the mean difference in absolute miss (ppm) on the same tests, ± its standard error; negative: misses less. '
+                    + 'Better or worse: it came out that way in at least ' + Math.round((vd.p || 0.9) * 100) + '% of the resamples, from ' + (vd.minN || 8) + ' tests on. No real difference: even the far end (the difference plus two standard errors) is under 0.05 ppm, a tenth of a test step.');
+            var body = $('<div></div>').appendTo(dlg).css({ maxHeight: '32rem', overflowY: 'auto' });
+            var table = function (cols) {
+                var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.4rem' }).appendTo(body);
+                var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
+                cols.forEach(function (c) { $('<th></th>').text(c[0]).css({ textAlign: c[1], padding: '.2rem .4rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); });
+                return $('<tbody></tbody>').appendTo(tbl);
+            };
+            var td = function (tr, t, align) { return $('<td></td>').appendTo(tr).text(t).css({ textAlign: align || 'right', padding: '.2rem .4rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }); };
+            var render = function () {
+                body.empty();
+                showP();
+                var c = (sel.val() === 'live' ? liveOf() : cmp.replay) || {}, st = c.sameTests || { rows: [], left: [] };
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.2rem 0' }).text('Every model on the same tests');
+                $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
+                    .text(st.n ? st.n + ' tests, ' + f.day(st.from) + ' to ' + f.day(st.to) + ', the same for every model in the table. Main model: ' + tagged(b.main) + '.' + (st.note ? ' ' + st.note.charAt(0).toUpperCase() + st.note.substring(1) + '.' : '')
+                        : 'No tests in common' + (st.note ? ': ' + st.note : '') + '.');
+                if (st.rows && st.rows.length) {
+                    var mainTag = self._benchTagOf(b.main);
+                    var tb = table([['Model', 'left'], ['MAE', 'right'], ['Bias', 'right'], ['MAE per day', 'right'], ['vs ' + (mainTag ? mainTag + ' ' : '') + '(main)', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                    st.rows.forEach(function (r) {
+                        var isMain = r.id === b.main;
+                        if (!isMain && !self._benchShown(r.id)) return;
+                        var tr = $('<tr></tr>').appendTo(tb);
+                        if (isMain) tr.css({ background: 'rgba(128,128,128,.12)', fontWeight: 'bold' });
+                        td(tr, '', 'left').css({ whiteSpace: 'normal', minWidth: '14rem' }).append($('<div></div>').append(self._benchBadge(self._benchTagOf(r.id))).append($('<span></span>').text(name(r.id) + (isMain ? ' (main)' : ''))))
+                            .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text(r.id + ' v' + r.version));
+                        td(tr, f.n2(r.mae)); td(tr, f.signed(r.bias)); td(tr, f.n2(r.maePerDay));
+                        td(tr, isMain ? '' : diffText(r.vsMain));
+                        td(tr, isMain || !r.vsMain || typeof r.vsMain.pBetter !== 'number' ? '' : Math.round(r.vsMain.pBetter * 100) + '%');
+                        if (isMain) td(tr, '', 'left'); else verdictCell(td(tr, '', 'left'), r.vsMain);
+                    });
+                }
+                if (st.left && st.left.length) $('<div></div>').appendTo(body).css({ fontSize: '.8em', color: '#888', marginBottom: '.6rem' })
+                    .text('Left out: ' + st.left.filter(function (l) { return self._benchShown(l.id); }).map(function (l) { return tagged(l.id) + ' (' + l.why + ')'; }).join('; ') + '.');
+                $('<div></div>').appendTo(body).css({ fontWeight: 'bold', margin: '.6rem 0 .2rem 0' }).text('One setting at a time');
+                $('<div></div>').appendTo(body).css({ fontSize: '.85em', marginBottom: '.3rem' })
+                    .text('Each pair of models that differ in only one setting, on the tests both have: what that setting is worth. The base is the one nearer the main model.');
+                var oc = (c.oneChange || []).filter(function (p) { return self._benchShown(p.base.id) && self._benchShown(p.other.id); });
+                if (!oc.length) { $('<div></div>').appendTo(body).css({ fontStyle: 'italic', color: '#888' }).text(self._benchPicked() ? 'No such pairs among the models picked.' : 'No such pairs among the current models.'); return; }
+                var tb2 = table([['Setting', 'left'], ['Change', 'left'], ['Models', 'left'], ['From', 'left'], ['Tests', 'right'], ['MAE before / after', 'right'], ['Difference', 'right'], ['P(better)', 'right'], ['Verdict', 'left']]);
+                var lastGroup;
+                oc.forEach(function (p) {
+                    var tr = $('<tr></tr>').appendTo(tb2);
+                    td(tr, p.group !== lastGroup ? p.groupLabel : '', 'left').css({ fontWeight: 'bold' });
+                    lastGroup = p.group;
+                    td(tr, p.change.text, 'left').css({ whiteSpace: 'normal' });
+                    td(tr, '', 'left').append(self._benchBadge(self._benchTagOf(p.base.id))).append($('<span></span>').text('to ').css({ marginRight: '.3rem' })).append(self._benchBadge(self._benchTagOf(p.other.id)));
+                    td(tr, name(p.base.id), 'left').css({ whiteSpace: 'normal', fontSize: '.9em', color: '#666' }).attr('title', p.base.id + ' v' + p.base.version + ' -> ' + p.other.id + ' v' + p.other.version);
+                    td(tr, String(p.paired.n));
+                    td(tr, f.n2(p.base.mae) + ' / ' + f.n2(p.other.mae));
+                    td(tr, diffText(p.paired));
+                    td(tr, typeof p.paired.pBetter === 'number' ? Math.round(p.paired.pBetter * 100) + '%' : '');
+                    verdictCell(td(tr, '', 'left'), p.paired);
+                });
+            };
+            sel.on('change', render);
+            render();
+        },
         // One model's block: its band by gap length and its last ten live misses.
         _showBenchVariant: function (v, blk, replay) {
             var self = this, f = self._benchFmt;
-            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchVariant', { width: '640px', height: 'auto', title: (v.label || v.id) + ' (v' + v.version + ')',
+            var dlg = $.pic.modalDialog.createDialog('dlgAutoSwgBenchVariant', { width: '640px', height: 'auto', title: (v.tag ? v.tag + ': ' : '') + (v.label || v.id) + ' (v' + v.version + ')',
                 buttons: [{ text: 'Close', icon: '<i class="far fa-window-close"></i>', click: function () { $.pic.modalDialog.closeDialog(this); } }] });
             var wrap = $('<div></div>').css({ maxHeight: '28rem', overflowY: 'auto', padding: '.25rem' }).appendTo(dlg);
             $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', paddingBottom: '.4rem' }).text(self._benchDescribe(v));
@@ -1806,8 +2128,9 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             };
             table('Band by time since the reading before (' + (replay ? 'replay rows' : 'live rows') + ', the view picked)', [['Gap', 'left'], ['n', 'right'], ['Flagged', 'right'], ['Band', 'right'], ['MAE', 'right']],
                 ((blk && blk.byGap) || []).map(function (g) { return [g.label, String(g.n), typeof g.flagged === 'number' ? String(g.flagged) : '--', typeof g.halfWidth90 === 'number' ? f.band(g.halfWidth90) : (g.note || '--'), f.n2(g.mae)]; }));
-            if (blk && blk.excluded) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('Excluded from this view: ' + self._benchExcluded(blk) + '. Flagged pairs are kept but left out of the bands and the comparison with live.');
-            if (blk && blk.vsLive && blk.vsLive.note) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('vs live: ' + blk.vsLive.note + '.');
+            if (blk && blk.excluded) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('Excluded from this view: ' + self._benchExcluded(blk) + '. Flagged pairs are kept but left out of the bands and the comparison with model a.');
+            var vsb = blk && (blk.vsBase || blk.vsLive);
+            if (vsb && vsb.note) $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', margin: '-.2rem 0 .5rem 0' }).text('vs a: ' + vsb.note + '.');
             var misses = Array.isArray(v.lastMisses) ? v.lastMisses.slice().reverse() : [];
             if (misses.length) table('Last live misses at the next test (test minus projection)', [['Test', 'left'], ['Days', 'right'], ['Projected', 'right'], ['Tested', 'right'], ['Miss', 'right'], ['Flagged', 'left']],
                 misses.map(function (m) { return [f.when(m.t), f.n2(m.days), f.n2(m.proj), f.n2(m.test), f.signed(m.miss), (Array.isArray(m.flags) ? m.flags : []).map(function (x) { return self._benchFlagNames[x] || x; }).join(', ')]; }));
@@ -1815,11 +2138,12 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         },
         // A model's definition in words.
         _benchDescribe: function (v) {
-            if (v.kind === 'live') return 'SWG Assist\'s own projection, as it stood just before each test.';
+            if (v.kind === 'live') return 'SWG Assist\'s projection as it ran, exactly as it logged it: the built-in calculation, or the Active Model at each check it drove, as it stood just before each test, and its line with its burn. Its scores are those of whatever SWG Assist was using.' + (v.dilution ? ' Plus the water balance beyond the dilution its burn average already holds.' : '');
+            if (v.kind === 'copy') return 'SWG Assist\'s own calculation, run by the bench with every setting and input SWG Assist uses (its window, weighting and taper, the night burn, the liquid chlorine credit, the anomaly tolerance, the temperature adjustment, the run window, the cycle count and super chlorinate). Its burn and FC at each check are SWG Assist\'s; unlike SWG Assist\'s own projection, it can be replayed over the past.' + (v.dilution ? ' Plus the water balance beyond the dilution its burn average already holds.' : '');
             if (v.kind === 'plain') return 'A flat burn: the average of the last ' + (v.windowDays || 14) + ' days of FC intervals.';
-            var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness' }[v.sun] || v.sun;
-            return 'Burn = a x ' + (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ' + sun + (v.temp ? ' x a water-temperature factor' : '') + ' + b' + (v.rainWash ? ' + a rain wash-in term' : '')
-                + '; fitted on the last ' + (v.fitDays || 30) + ' days (ridge ' + (typeof v.ridge === 'number' ? v.ridge : 0.5) + '); CYA ' + (v.cya === 'path' ? 'on the path between tests' : 'held at the last test')
+            var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness', solarTemp: 'how much warmer the solar temperature sensor reads than the air (an indirect sign of sun)' }[v.sun] || v.sun;
+            return 'Burn = a x ' + (v.fcTerm === 'none' ? '' : (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ') + sun + (v.temp ? ' x a water-temperature factor' : '') + ' + b' + (v.rainWash ? ' + a rain wash-in term' : '') + (v.ph ? ' + c x (pH - 7.8), pH the last test' : '')
+                + '; fitted on the last ' + (v.fitDays || 30) + ' days (ridge ' + (typeof v.ridge === 'number' ? v.ridge : 0.5) + ')' + (v.fcTerm === 'none' ? '; no CYA term' : '; CYA ' + (v.cya === 'path' ? 'on the path between tests' : 'held at the last test'))
                 + '; FC inside the gap ' + (v.fcPath === 'held' ? 'held at the start reading' : 'following the model') + '.';
         },
         // "N (long gap a, thin inputs b, implausible c)" for a block's flagged pairs; '--' from an njsPC that does not flag them
@@ -1849,6 +2173,98 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         },
         _benchPalette: ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#393b79', '#ad494a', '#637939', '#843c39'],
         _benchEsc: function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+        // Each model's one-character tag (a, b, ...): the bench gives it once and never changes it or gives it again. Shown before the model's name,
+        // and typed in a Models box to show only those models (the box is shared by the bench tables, the chart and Compare Models).
+        // the model's short name (the scoreboard's, made from what it does unless it has its own); the id with an older plugin
+        // the model's kind: live (SWG Assist's own projection, scored as the tests came in), copy (the bench's copy of its calculation), plain, model
+        _benchKindOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v ? v.kind : (id === 'live' ? 'live' : '');
+        },
+        // The models the Active and Backup Model lists offer: each bench model that can stand in for the built-in calculation (not SWG Assist's own
+        // projection, not retired), following its new versions or pinned to the one it is at now.
+        _modelChoices: function (b) {
+            var out = [];
+            ((b && b.variants) || []).forEach(function (v) {
+                if (!v || v.retired || v.kind === 'live') return;
+                var name = (v.tag ? v.tag + ': ' : '') + (v.short || v.id);
+                out.push({ val: 'model.fc.bench:' + v.id, desc: name });
+                out.push({ val: 'model.fc.bench:' + v.id + '@' + v.version, desc: name + ' (pinned at v' + v.version + ')' });
+            });
+            return out;
+        },
+        _loadModelChoices: function () {
+            var self = this;
+            self._benchGet('/state/autoSwg/bench', function (b) {
+                if (!self._bench || !self._bench.variants) self._bench = b || {};
+                var choices = self._modelChoices(b);
+                var set = function (pl, first) {
+                    if (!pl || !pl.length) return;
+                    var cur = pl[0].val ? pl[0].val() : undefined;
+                    pl[0].items(first.concat(choices));
+                    self._addModelChoice(pl, cur);
+                    if (typeof cur !== 'undefined' && pl[0].val) { pl[0].val(cur === 'off' ? 'model.fc.bench:live' : 'off'); pl[0].val(cur); }
+                };
+                set(self._plActive, [{ val: 'off', desc: 'Off (the built-in calculation)' }]);
+                set(self._plBackup, [{ val: 'off', desc: 'None (straight to the built-in calculation)' }]);
+            }, function () { /* no bench: the lists keep Off and model a */ });
+        },
+        // A saved model the list does not offer (a pinned version the bench has moved past, or a list not loaded yet) is added, so it shows as it is.
+        _addModelChoice: function (pl, val) {
+            if (!pl || !pl.length || !pl[0].items || !val || val === 'off') return;
+            var items = pl.pickList('itemList') || [];
+            if (items.some(function (x) { return x.val === val; })) return;
+            pl[0].items(items.concat([{ val: val, desc: val.replace('model.fc.bench:', '') }]));
+        },
+        _backToBuiltIn: function () {
+            var self = this;
+            $.putApiService('/config/autoSwg', { activeModel: '' }, 'Turning the active model off...', function () {
+                if (self._plActive && self._plActive[0].val) self._plActive[0].val('off');
+                if (self._boundModels) self._boundModels.activeModel = 'off';
+            });
+        },
+        // What drove the check (details.control, with an active model chosen): the model and its numbers beside the built-in ones, or why none could be used.
+        _describeControl: function (ctl) {
+            if (!ctl) return '';
+            var self = this, n2 = function (v) { return typeof v === 'number' ? v.toFixed(2) : '--'; };
+            var skipped = (ctl.skipped || []).map(function (x) { return (x.model || 'the model').replace('model.fc.bench:', '') + ': ' + x.reason; }).join('; ');
+            if (ctl.model) {
+                var id = ctl.model.replace('model.fc.bench:', '').split('@')[0];
+                var tag = self._benchTagOf(id);
+                return 'Driven by the ' + ((ctl.skipped || []).length ? 'backup' : 'active') + ' model ' + (tag ? tag + ' (' + (ctl.basis || id) + ')' : (ctl.basis || id)) + ': FC now ' + n2(ctl.fcNow) + ' ppm and a burn of ' + n2(ctl.burnPerDay) + ' ppm/day; the built-in calculation had ' + n2(ctl.builtIn && ctl.builtIn.fcNow) + ' ppm and ' + n2(ctl.builtIn && ctl.builtIn.burnPerDay) + ' ppm/day.' + (skipped ? ' Not used first: ' + skipped + '.' : '');
+            }
+            return 'Driven by the built-in calculation: no model\'s numbers could be used (' + (skipped || 'none was chosen') + ').';
+        },
+        _benchShortOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v && v.short ? v.short : id;
+        },
+        _benchTagOf: function (id) {
+            var v = ((this._bench && this._bench.variants) || []).find(function (x) { return x.id === id; });
+            return v && v.tag ? v.tag : '';
+        },
+        _benchBadge: function (tag) {
+            return $('<span></span>').text(tag || '-').attr('title', tag ? 'Model ' + tag : 'No tag (an older Pool Assist plugin)')
+                .css({ display: 'inline-block', minWidth: '1.4em', textAlign: 'center', fontFamily: 'monospace', fontWeight: 'bold', border: '1px solid #888', borderRadius: '.25rem', padding: '0 .15em', marginRight: '.35rem' });
+        },
+        // the tags typed in the Models box, in any order, with or without spaces or commas (a and A are different models); null: every model
+        _benchPicked: function () {
+            var s = (this._benchPick || '').replace(/[^A-Za-z0-9]/g, '');
+            if (!s) return null;
+            var o = {};
+            s.split('').forEach(function (c) { o[c] = true; });
+            return o;
+        },
+        _benchShown: function (id) { var p = this._benchPicked(); return !p || !!p[this._benchTagOf(id)]; },
+        _benchPickBox: function (parent, onChange) {
+            var self = this;
+            var s = $('<span></span>').appendTo(parent).css({ whiteSpace: 'nowrap' });
+            $('<span></span>').text('Models ').appendTo(s);
+            var x = $('<input type="text" maxlength="80" placeholder="all">').appendTo(s).val(self._benchPick || '').css({ width: '8rem', fontFamily: 'monospace' })
+                .attr('title', 'The letters of the models to show, e.g. a c f or acf. Blank: every model.');
+            x.on('input', function () { self._benchPick = x.val(); onChange(); });
+            return x;
+        },
         // Each model's projections against the FC tests (GET /state/autoSwg/bench/scores?days=), with the misses below.
         _showBenchChart: function () {
             var self = this, f = self._benchFmt;
@@ -1868,10 +2284,11 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var selRows = sel('Rows', [['live', 'Live'], ['replay', 'Replay']], self._benchChartRows || 'live');
             var selHorizon = sel('Horizon', [['next', 'Next test'], ['skip', 'Skip one test']], 'next');
             var selMode = sel('Mode', [['nowcast', 'Nowcast (the weather that happened)'], ['forecast', 'Forecast (what was known at the check)']], 'nowcast');
+            self._benchPickBox(bar, function () { draw(); });
             var chart = $('<div></div>').appendTo(wrap);
             var legend = $('<div></div>').appendTo(wrap).css({ display: 'flex', flexWrap: 'wrap', gap: '.3rem .9rem', fontSize: '.85em', margin: '.3rem 0' });
             $('<div></div>').appendTo(wrap).css({ fontSize: '.8em', color: '#888' })
-                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs or an implausible projection): kept, but left out of the bands and the comparison with live. Hover a point for its numbers; click a model in the legend to hide or show it. The live SWG Assist projection is scored at the next test only.');
+                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs or an implausible projection): kept, but left out of the bands and the comparison with model a. Hover a point for its numbers; click a model in the legend to hide or show it. SWG Assist as it ran is scored at the next test only.');
             var rows = [], hidden = self._benchChartHidden || (self._benchChartHidden = {});
             var draw = function () {
                 var useReplay = selRows.val() === 'replay', horizon = selHorizon.val(), mode = selMode.val();
@@ -1880,22 +2297,27 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var series = {}, order = [], tests = {};
                 rows.forEach(function (r) {
                     if (!!r.replay !== useReplay || r.horizon !== horizon) return;
-                    if (r.mode !== (r.id === 'live' ? 'live' : mode)) return;
+                    if (r.mode !== (self._benchKindOf(r.id) === 'live' ? 'live' : mode)) return;
+                    if (!self._benchShown(r.id)) return;
                     var k = r.id + '|' + r.v;
                     if (!series[k]) { series[k] = []; order.push(k); }
                     series[k].push(r);
                     tests[r.t] = r.test;
                 });
-                order.sort(function (a, c) { return (a.indexOf('live|') === 0 ? -1 : 0) - (c.indexOf('live|') === 0 ? -1 : 0) || (a < c ? -1 : a > c ? 1 : 0); });
+                // SWG Assist's own projections first, then by tag, then version
+                var liveFirst = function (k) { return self._benchKindOf(k.split('|')[0]) === 'live' ? -1 : 0; };
+                var tagKey = function (k) { var t = self._benchTagOf(k.split('|')[0]), i = t ? 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.indexOf(t) : -1; return i < 0 ? 999 : i; };
+                order.sort(function (a, c) { return liveFirst(a) - liveFirst(c) || tagKey(a) - tagKey(c) || (a < c ? -1 : a > c ? 1 : 0); });
                 var colors = {};
                 order.forEach(function (k, i) { colors[k] = self._benchPalette[i % self._benchPalette.length]; });
                 legend.empty();
                 order.forEach(function (k) {
                     var v = vsById[k], id = k.split('|');
                     var item = $('<span></span>').appendTo(legend).css({ cursor: 'pointer', opacity: hidden[k] ? 0.35 : 1, whiteSpace: 'nowrap' })
-                        .attr('title', v ? (v.label || v.id) : k);
+                        .attr('title', v ? (v.label || v.id) + ' (' + v.id + ')' : k);
                     $('<span></span>').appendTo(item).css({ display: 'inline-block', width: '.8rem', height: '.8rem', background: colors[k], borderRadius: '.15rem', marginRight: '.3rem', verticalAlign: 'middle' });
-                    $('<span></span>').appendTo(item).text(id[0] + ' v' + id[1] + ' (' + series[k].length + ')');
+                    item.append(self._benchBadge(self._benchTagOf(id[0])).css({ marginRight: '.2rem' }));
+                    $('<span></span>').appendTo(item).text(self._benchShortOf(id[0]) + ' v' + id[1] + ' (' + series[k].length + ')');
                     item.on('click', function () { hidden[k] = !hidden[k]; draw(); });
                 });
                 var tKeys = Object.keys(tests).map(Number).sort(function (a, c) { return a - c; });
@@ -1943,7 +2365,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 // each model: a thin line through its projections, a dot at each, and its misses below
                 shown.forEach(function (k) {
                     var c = colors[k], pts = series[k].slice().sort(function (a, b2) { return a.t - b2.t; });
-                    var name = self._benchEsc(k.replace('|', ' v'));
+                    var tg = self._benchTagOf(k.split('|')[0]);
+                    var name = self._benchEsc((tg ? tg + ': ' : '') + self._benchShortOf(k.split('|')[0]) + ' v' + k.split('|')[1]);
                     s.push('<polyline fill="none" stroke="' + c + '" stroke-opacity="0.45" stroke-width="1" points="' + pts.map(function (r) { return px(r.t).toFixed(1) + ',' + py(r.proj).toFixed(1); }).join(' ') + '"></polyline>');
                     pts.forEach(function (r) {
                         var fl = self._benchRowFlags(r);
@@ -2263,7 +2686,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 vs.forEach(function (v) {
                     var tr = $('<tr></tr>').appendTo(tb);
                     if (v.retired) tr.css({ color: '#999' });
-                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).text(v.id + (v.retired ? ' (retired)' : ''))).append($('<div></div>').text(v.label || ''));
+                    $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).append($('<div></div>').css({ fontWeight: 'bold' }).append(self._benchBadge(v.tag)).append($('<span></span>').text(v.id + (v.retired ? ' (retired)' : '')))).append($('<div></div>').text(v.label || ''));
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', textAlign: 'right' }).text('v' + v.version);
                     $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd' }).text(self._benchDescribe(v));
                     var act = $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' });
@@ -2317,7 +2740,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var sc = s.scoring;
                     section('Scoring: the pairs the bench cannot score fairly');
                     $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', marginBottom: '.3rem' })
-                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with live, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits. '
+                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with model a, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits. '
                             + 'The scoreboard judges every pair again with these settings. Pairs scored before the bench kept input coverage are judged only for a long gap or an implausible projection until you run Replay again.');
                     var sBox = $('<div></div>').appendTo(wrap);
                     var maxGap = field(sBox, 'Longest gap scored', num(sc.maxGapDays), 'days (1 to 60, default 10)');
@@ -2412,11 +2835,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             for (var k = 2; all.some(function (x) { return x.id === newId; }); k++) newId = v.id + '-copy' + k;
             var fId = field('Name (id)', $('<input type="text" maxlength="40">').val(copy ? newId : v.id).prop('disabled', !copy).css({ width: '14rem' }), copy ? 'letters, digits, . _ -' : '');
             var fLabel = field('Label', $('<input type="text" maxlength="80">').val((copy ? 'Copy of ' : '') + (v.label || '')).css({ width: '20rem' }));
+            var made = self._bench && self._bench.variants ? (self._bench.variants.find(function (y) { return y.id === v.id; }) || {}).short : '';
+            var fShort = field('Short name', $('<input type="text" maxlength="24">').val(copy ? '' : (v.short || '')).attr('placeholder', made && !v.short ? made : 'made from the settings').css({ width: '12rem' }), 'for lists and legends; blank: made from the settings');
             var x = {};
             if (v.kind === 'plain') x.windowDays = field('Average over', num(v.windowDays), 'days (1 to 60)');
             if (v.kind === 'model') {
-                x.sun = field('Sun term', select([['pool', 'Pool sun (on the water)'], ['station', 'Station sun'], ['poolHourHigh', 'Pool sun from the hour highs'], ['clearPool', 'Clear-sky pool sun x clearness'], ['none', 'No sun term']], v.sun || 'pool'));
-                x.fcTerm = field('Burn scales with', select([['fcCya', 'FC/CYA'], ['fc', 'FC alone']], v.fcTerm || 'fcCya'));
+                x.sun = field('Sun term', select([['pool', 'Pool sun (on the water)'], ['station', 'Station sun'], ['poolHourHigh', 'Pool sun from the hour highs'], ['clearPool', 'Clear-sky pool sun x clearness'], ['solarTemp', 'Solar temperature over air temperature'], ['none', 'No sun term']], v.sun || 'pool'));
+                x.fcTerm = field('Burn scales with', select([['fcCya', 'FC/CYA'], ['fc', 'FC alone'], ['none', 'Nothing (sun alone)']], v.fcTerm || 'fcCya'));
                 x.cya = field('CYA', select([['path', 'The path between tests'], ['held', 'Held at the last test']], v.cya || 'held'));
                 x.fcPath = field('FC inside the gap', select([['model', 'Follows the model'], ['held', 'Held at the start reading']], v.fcPath || 'model'));
                 x.fitDays = field('Fit on the last', num(v.fitDays), 'days (7 to 120)');
@@ -2425,11 +2850,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 x.minGapDays = field('Shortest interval', num(v.minGapDays), 'days (0 to 3)');
                 x.temp = field('Water temperature factor', $('<input type="checkbox">').prop('checked', v.temp === true));
                 x.rainWash = field('Rain wash-in term', $('<input type="checkbox">').prop('checked', v.rainWash === true));
+                x.ph = field('pH term (the last pH test)', $('<input type="checkbox">').prop('checked', v.ph === true));
             }
             $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', color: '#666', marginTop: '.4rem' })
                 .text(copy ? 'The copy starts at version 1 and is fitted from the next check. Replay scores it over the past.' : 'If this changes how the model works it becomes version ' + (v.version + 1) + '; the scores of version ' + v.version + ' are kept and scored apart.');
             var save = function (dlgEl) {
                 var nv = { id: copy ? String(fId.val()).trim() : v.id, kind: v.kind, label: String(fLabel.val()).trim() };
+                if (String(fShort.val()).trim()) nv.short = String(fShort.val()).trim();
                 if (!/^[A-Za-z0-9._-]{1,40}$/.test(nv.id)) { err.text('The name may use letters, digits, dot, dash and underscore (up to 40).').show(); return; }
                 if (copy && all.some(function (y) { return y.id === nv.id; })) { err.text('A model named ' + nv.id + ' already exists.').show(); return; }
                 if (!copy && v.retired) nv.retired = true;
@@ -2518,7 +2945,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         // What kind of row a combined-history entry is, and its main value as shown in the dialog.
         // The settings a SETTINGS row changed, as readable text ("Target FC 9 -> 10; ...").
         _settingsChangeText: function (e) {
-            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
+            var labels = { controlMode: 'FC Control', fcLow: 'FC Low', fcHigh: 'FC High', bandBiasPerDay: 'Raise for an Old Test', bandBoostPeriods: 'Boost Over (run periods)', bandPeakCap: 'Keep the Afternoon Peak Under FC High', bandIntegral: 'Correct the Hold from the Last Readings', bandScaledBias: 'Scale the Old-Test Raise by the Last Reading', shadowModel: 'Shadow Model', activeModel: 'Active Model', backupModel: 'Backup Model', enabled: 'Enabled', chlorinatorId: 'Chlorinator', gallons: 'Pool Volume', swgLbsPerDay: 'SWG Capacity', swgStartTime: 'SWG Run Start', swgStopTime: 'SWG Run Stop', scheduleId: 'SWG Schedule', timezone: 'Time Zone', targetFc: 'Target FC', awayTargetFc: 'Vacation Target FC', awayMaintMultiplier: 'Trip Maintenance Multiplier', targetPeriodsAbove: 'Run Periods (days) to Target (FC above target)', targetPeriodsBelow: 'Run Periods (days) to Target (FC below target)', targetDaysAbove: 'Days to Target (FC above target)', targetDaysBelow: 'Days to Target (FC below target)', newTargetDateThresholdPpm: 'New Target Date Threshold', autoStepEnabled: 'Step to maintenance %', autoApplyEnabled: 'Auto-Apply Recommendations', autoCheckEnabled: 'Automatic check', autoCheckHours: 'Check Every', autoCheckStartTime: 'Starting At', autoApplyWarnThresholdPct: 'Warning Threshold', windowDays: 'Averaging Window', daytimeLossSharePct: 'Daytime Share of FC Loss', creditChlorineAdditions: 'Credit liquid chlorine', fcAnomalyTolerancePpm: 'FC Anomaly Tolerance', projectionWeight: 'Projection Weighting', projectionTaperStartDays: 'Taper Weighting After', projectionTaperEndDays: 'Down to Zero At', overshootPpmPerDay: 'Aim Above Target as the Last Test Ages', burnTempAdjust: 'Water temperature adjustment', shareCode: 'PoolMath Share Code', poolName: 'Pool/Body Name' };
             var fmt = function (v) { return typeof v === 'boolean' ? (v ? 'on' : 'off') : (v === undefined || v === null || v === '' ? '(none)' : String(v)); };
             return (e.changes || []).map(function (c) {
                 var name = labels[c.setting] || c.setting;
