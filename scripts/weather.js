@@ -1,6 +1,7 @@
 (function ($) {
     // The weather at the station njsPC logs (its hourly weather log): today or yesterday, switched with the two buttons in the title.
-    // The panel stays hidden when njsPC has no weather log or it is not turned on.
+    // The panel stays hidden when njsPC has no weather log or it is not turned on, unless njsPC polls a UV or level sensor at the pool:
+    // those are shown under "At the pool" (summary.pool), with a fault in place of the reading when the sensor is not answering.
     $.widget('pic.weather', {
         options: { refreshMs: 5 * 60 * 1000, day: 'today' },
         _create: function () {
@@ -68,7 +69,9 @@
         _render: function () {
             var self = this, o = self.options, el = self.element;
             var s = o.summary;
-            if (!s || !makeBool(s.enabled) || !makeBool(s.configured)) { el.addClass('picWeatherOff'); return; }
+            var hasPool = !!(s && s.pool && (s.pool.uv || s.pool.level));
+            var hasStation = !!(s && makeBool(s.enabled) && makeBool(s.configured));
+            if (!hasStation && !hasPool) { el.addClass('picWeatherOff'); return; }
             el.removeClass('picWeatherOff');
             var metric = s.units === 'm';
             var deg = '°', len = metric ? ' mm' : ' in', lenPlaces = metric ? 1 : 2, spd = metric ? ' km/h' : ' mph';
@@ -78,7 +81,9 @@
             var body = el.find('div.picWeatherBody').empty();
             var isToday = o.day !== 'yesterday';
             var day = isToday ? s.today : s.yesterday, cur = isToday ? s.current : undefined;
+            if (!hasStation) { self._renderPool(body, s.pool, {}, isToday); return; }
             if (!day && !cur) {
+                self._renderPool(body, s.pool, {}, isToday);
                 $('<div class="picWeatherNote"></div>').text(s.lastError ? 'The station could not be read: ' + s.lastError : 'Nothing has been reported for ' + (isToday ? 'today' : 'yesterday') + ' yet.').appendTo(body);
                 return;
             }
@@ -107,6 +112,45 @@
             else if (typeof day.hours === 'number' && day.hours < 24) note = day.hours + ' of 24 hours were reported.';
             if (s.lastError) note += (note ? ' ' : '') + 'Last read failed: ' + s.lastError + '.';
             if (note) $('<div class="picWeatherNote"></div>').text(note).appendTo(body);
+            self._renderPool(body, s.pool, day, isToday);
+        },
+        // The pool's own sensors: UV (240-395 nm, W/m2: now, its rolling average and the day's dose) and the water level against the mark.
+        // Yesterday shows only the UV dose, the sensors' latest readings being today's.
+        _renderPool: function (body, pool, day, isToday) {
+            var self = this;
+            if (!pool || (!pool.uv && !pool.level)) return;
+            var uvDose = day && typeof day.poolUvDose === 'number';
+            if (!isToday && !uvDose) return;
+            $('<div class="picWeatherSection"></div>').text('At the pool').appendTo(body);
+            var faulted = function (row, sensor) {
+                row.addClass('picWeatherFault');
+                row.find('span.picWeatherValue').text('fault');
+                row.attr('title', sensor.faultText || 'The sensor is not answering');
+            };
+            var ago = function (t) {
+                if (typeof t !== 'number') return '';
+                var m = Math.round((Date.now() - t) / 60000);
+                return m >= 10 ? ', read ' + (m >= 120 ? Math.round(m / 60) + ' h' : m + ' min') + ' ago' : '';
+            };
+            if (pool.uv && (isToday || uvDose)) {
+                var u = pool.uv, extra = [];
+                if (isToday && typeof u.avg === 'number') extra.push(self._fmt(u.avg, 0) + ' avg ' + (u.avgMinutes || 20) + ' min');
+                if (uvDose) extra.push((isToday ? 'today ' : '') + self._fmt(day.poolUvDose, 0, ' Wh/m²') + (typeof day.poolUvHigh === 'number' ? ', peak ' + self._fmt(day.poolUvHigh, 0) : ''));
+                var uvRow = self._row(body, 'fas fa-sun', 'UV', isToday ? self._fmt(u.value, 0, ' W/m²') : self._fmt(day.poolUvDose, 0, ' Wh/m²'), (isToday ? extra.join(', ') : (typeof day.poolUvHigh === 'number' ? 'peak ' + self._fmt(day.poolUvHigh, 0, ' W/m²') : '')) + (isToday ? ago(u.lastRead) : ''));
+                if (isToday && makeBool(u.fault)) { faulted(uvRow, u); uvRow.find('span.picWeatherExtra').text(u.faultText || ''); }
+            }
+            if (pool.level && isToday) {
+                var l = pool.level, units = l.units === 'mm' ? ' mm' : ' in', places = l.units === 'mm' ? 0 : 2;
+                var signed = function (v) { return typeof v === 'number' && !isNaN(v) ? (v > 0 ? '+' : '') + v.toFixed(places) + units : '--'; };
+                var lx;
+                if (typeof l.value !== 'number') lx = typeof l.distanceMm === 'number' ? 'no mark set (' + l.distanceMm + ' mm to the water)' : '';
+                else if (!makeBool(l.settled)) lx = 'settling after an equipment change';
+                else if (typeof l.refValue === 'number' && Math.abs(l.refValue - l.value) >= (l.units === 'mm' ? 1 : 0.02)) lx = 'vs mark, corrected ' + signed(l.refValue);
+                else lx = 'vs mark';
+                if (makeBool(l.sessionActive)) lx += ', reading now';
+                var lvRow = self._row(body, 'fas fa-water', 'Level', signed(l.value), lx + ago(l.lastRead));
+                if (makeBool(l.fault)) { faulted(lvRow, l); lvRow.find('span.picWeatherExtra').text(l.faultText || ''); }
+            }
         }
     });
 })(jQuery);
