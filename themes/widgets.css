@@ -714,6 +714,19 @@ span.picWeatherExtra {
     font-size: .85em;
     opacity: .85;
 }
+div.picWeatherSection {
+    font-size: .8rem;
+    font-weight: bold;
+    opacity: .85;
+    padding-top: .35rem;
+    border-top: 1px solid rgba(128, 128, 128, .35);
+    margin-top: .25rem;
+}
+div.picWeatherRow.picWeatherFault span.picWeatherValue,
+div.picWeatherRow.picWeatherFault span.picWeatherExtra {
+    color: #c23030;
+    opacity: 1;
+}
 div.picWeatherNote {
     font-size: .75rem;
     font-style: italic;
