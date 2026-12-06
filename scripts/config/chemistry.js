@@ -380,9 +380,11 @@
                 .text('Level readings: pick a mark (a tile line, the skimmer mouth) and log the water against it, + above, - below, in inches. Readings across a few dry days fit the evaporation; readings before and after rain fit how much of the rain reaches the pool (the deck or a roof draining in).');
             self._elWaterLevel = $('<div></div>').appendTo(sec).css({ fontSize: '.85em', color: '#666', margin: '.15rem 0 .35rem 0' });
             var line = $('<div></div>').appendTo(sec).css({ display: 'flex', flexWrap: 'wrap', gap: '.4rem', alignItems: 'center' });
-            var now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-            var inWhen = $('<input type="datetime-local"></input>').appendTo(line).val(now).attr('title', 'When the water was added or removed (roughly).');
+            var nowLocal = function () { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+            var inWhen = $('<input type="datetime-local"></input>').appendTo(line).val(nowLocal()).attr('title', 'When the water was added or removed, or the level read (roughly).');
+            // no kind is picked until you pick one (2026-12-06: level readings went in as Added water, because Added was the default)
             var selKind = $('<select></select>').appendTo(line);
+            $('<option value=""></option>').text('Choose...').appendTo(selKind);
             $('<option value="add"></option>').text('Added').appendTo(selKind);
             $('<option value="remove"></option>').text('Removed').appendTo(selKind);
             $('<option value="level"></option>').text('Level reading').appendTo(selKind);
@@ -399,17 +401,24 @@
                 var inches = parseFloat(inInches.val());
                 var t = new Date(inWhen.val());
                 var isLevel = selKind.val() === 'level';
-                elErr.hide();
+                elErr.hide(); elOk.hide();
+                if (!selKind.val()) { elErr.text('Choose what it is: water Added, water Removed, or a Level reading.').show(); return; }
                 if (isNaN(t.getTime())) { elErr.text('Give the date and time.').show(); return; }
+                // a time ahead of now is a slip (PM for AM, the wrong day): the bench would ignore the entry until then
+                if (t.getTime() > Date.now() + 10 * 60000) { elErr.text('That time is in the future (' + t.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) + '). Check the day and AM/PM.').show(); return; }
                 if (isLevel && (isNaN(inches) || Math.abs(inches) > 36)) { elErr.text('Give the level against your mark in inches (+ above, - below, at most 36).').show(); return; }
                 if (!isLevel && (!(inches > 0) || inches > 60)) { elErr.text('Give the date and time and the inches (above 0, at most 60).').show(); return; }
                 var body = isLevel ? { t: t.toISOString(), kind: 'level', level: inches, note: inNote.val() || undefined } : { t: t.toISOString(), kind: selKind.val(), inches: inches, note: inNote.val() || undefined };
                 $.postApiService('/state/autoSwg/bench/water', body, isLevel ? 'Logging the level reading...' : 'Logging the water change...', function () {
-                    inInches.val(''); inNote.val('');
+                    // say what went in, then start the next entry from scratch: no kind, the time now
+                    elOk.text('Logged: ' + (isLevel ? 'Level reading ' + (inches >= 0 ? '+' : '') + inches + ' in' : (body.kind === 'add' ? 'Added ' : 'Removed ') + inches + ' in')
+                        + ' at ' + t.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) + '.').show();
+                    inInches.val(''); inNote.val(''); selKind.val('').trigger('change'); inWhen.val(nowLocal());
                     self._loadWater();
                 });
             });
             var elErr = $('<div></div>').appendTo(sec).css({ color: '#c0392b', fontSize: '.85em' }).hide();
+            var elOk = $('<div></div>').appendTo(sec).css({ color: '#2e7d32', fontSize: '.85em' }).hide();
             self._elWaterList = $('<div></div>').appendTo(sec).css({ margin: '.35rem 0', fontSize: '.9em' });
             self._loadWater();
         },
@@ -428,9 +437,14 @@
                 else {
                     var evap = 0, rain = 0;
                     (w.days || []).slice(-7).forEach(function (d) { evap += d.evap || 0; rain += d.rain || 0; });
-                    var txt = 'Last 7 days: rain ' + r2(rain) + ' in, evaporation ' + r2(evap) + ' in. Level now ' + (w.levelNow >= 0 ? '+' : '') + r2(w.levelNow) + ' in against where the record starts'
+                    var when = function (x) { return new Date(x).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }); };
+                    var txt = 'Last 7 days: rain ' + r2(rain) + ' in, evaporation ' + r2(evap) + ' in. Level now ' + (w.levelNow >= 0 ? '+' : '') + r2(w.levelNow) + ' in '
+                        + (w.levelFrom === 'mark' ? 'against your mark (from the last level reading on)' : 'against where the record starts (log a level reading to measure against your mark)')
                         + (typeof w.spillInches === 'number' ? ' (water goes over the deck at +' + r2(w.spillInches) + ')' : '') + '.';
-                    if (w.forecastAt) txt += ' Next 7 days from the forecast: highest ' + (w.aheadMax >= 0 ? '+' : '') + r2(w.aheadMax) + ' in' + (w.spillAhead ? ', OVER THE DECK from ' + new Date(w.spillAhead).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '') + '.';
+                    // the skimmer (its top against your mark, under the bench geometry): above it the skimmer stops skimming
+                    if (w.overSkimmer) txt += ' ABOVE THE SKIMMER TOP (+' + w.skimmerTopIn + ' in): it is not skimming; take some water out.';
+                    if (w.forecastAt) txt += ' Next 7 days from the forecast: highest ' + (w.aheadMax >= 0 ? '+' : '') + r2(w.aheadMax) + ' in' + (w.spillAhead ? ', OVER THE DECK from ' + when(w.spillAhead) : '')
+                        + (w.skimmerAhead ? ', ABOVE THE SKIMMER TOP (+' + w.skimmerTopIn + ') from ' + when(w.skimmerAhead) : '') + '.';
                     txt += ' Mean depth ' + r2(w.depth) + ' in.';
                     // what the level readings fitted: the evaporation scale (dry stretches) and the rain reaching the pool (wet stretches)
                     var u = w.inUse;
@@ -439,7 +453,8 @@
                         txt += ' Evaporation x' + r2x(u.evapScale) + (typeof u.fittedEvapScale === 'number' ? ' (fitted from ' + u.dryStretches + ' dry stretch' + (u.dryStretches === 1 ? '' : 'es') + (u.fitFromLevels ? '' : ', not used') + ')' : ' (entered; needs level readings over a few dry days)')
                             + ', rain reaching the pool x' + r2x(u.rainFactor) + (typeof u.fittedRainFactor === 'number' ? ' (fitted from ' + u.wetStretches + ' wet stretch' + (u.wetStretches === 1 ? '' : 'es') + (u.fitFromLevels ? '' : ', not used') + ')' : ' (entered; needs level readings before and after rain)') + '.';
                     }
-                    self._elWaterLevel.text(txt).css({ color: w.spillAhead ? '#b35900' : '#666', fontWeight: w.spillAhead ? 'bold' : '' });
+                    var warn = !!(w.spillAhead || w.overSkimmer || w.skimmerAhead);
+                    self._elWaterLevel.text(txt).css({ color: warn ? '#b35900' : '#666', fontWeight: warn ? 'bold' : '' });
                 }
                 var list = self._elWaterList.empty();
                 var log = (w.log || []).slice().reverse();
