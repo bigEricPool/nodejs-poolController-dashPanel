@@ -1835,6 +1835,33 @@ span.picHistoryGear {
 span.picHistoryGear:hover {
     opacity: 1;
 }
+/* The period before / after buttons, and the dates of a period stepped back to. */
+span.picHistoryNav {
+    float: right;
+    font-size: .8rem;
+    font-weight: normal;
+    margin-right: .2rem;
+}
+span.picHistoryNav > span {
+    cursor: pointer;
+    padding: 0 .3rem;
+    opacity: .7;
+}
+span.picHistoryNav > span:hover {
+    opacity: 1;
+}
+span.picHistoryNav > span.disabled {
+    opacity: .2;
+    cursor: default;
+}
+div.picHistoryShown {
+    font-size: .8rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .4rem;
+    margin-bottom: .2rem;
+}
 svg.picWaterSvg line.picHistoryNow {
     stroke: currentColor;
     stroke-width: 1;
