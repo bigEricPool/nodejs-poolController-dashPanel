@@ -80,9 +80,20 @@
                 evt.preventDefault();
                 o.range = $(evt.currentTarget).attr('data-range');
                 o.months = undefined;
+                o.end = undefined;
                 store.set('picHistoryRange', o.range);
                 self._showTabs();
                 self._loadData();
+            });
+            // The period before or after the one shown (floated right, so it sits left of the period tabs).
+            var nav = $('<span class="picHistoryNav"></span>').appendTo(title);
+            [[-1, 'fas fa-chevron-left', 'Show the period before'], [1, 'fas fa-chevron-right', 'Show the period after']].forEach(function (x) {
+                $('<span role="button" tabindex="0"></span>').attr({ 'data-move': x[0], title: x[2], 'aria-label': x[2] }).append($('<i></i>').addClass(x[1])).appendTo(nav);
+            });
+            nav.on('click keydown', 'span[data-move]', function (evt) {
+                if (evt.type === 'keydown' && evt.key !== 'Enter' && evt.key !== ' ') return;
+                evt.preventDefault();
+                self._move(+$(evt.currentTarget).attr('data-move'));
             });
             $('<div class="picHistoryViews"></div>').appendTo(el).on('click keydown', 'span.picWaterTab', function (evt) {
                 if (evt.type === 'keydown' && evt.key !== 'Enter' && evt.key !== ' ') return;
@@ -101,7 +112,8 @@
                 if (document.hidden) return;
                 var now = Date.now();
                 if (!o.kindsAt || now - o.kindsAt > o.kindsRefreshMs) self._loadKinds();
-                else if (!o.dataAt || now - o.dataAt > (o.range === 'day' ? o.refreshMs : o.slowRefreshMs)) self._loadData();
+                // A period stepped back to stays put, so it is not read again.
+                else if (!num(o.end) && (!o.dataAt || now - o.dataAt > (o.range === 'day' ? o.refreshMs : o.slowRefreshMs))) self._loadData();
             }, o.refreshMs);
         },
         // The views saved in dashPanel's configuration (an empty answer when none were saved).
@@ -188,6 +200,58 @@
             }
             var v = self._currentView();
             el.find('div.picHistoryViews span.picWaterTab').each(function () { var on = !!v && $(this).attr('data-view') === v.id; $(this).toggleClass('selected', on).attr('aria-pressed', on); });
+            el.find('span.picHistoryNav span[data-move]').each(function () { var ok = self._canMove(+$(this).attr('data-move')); $(this).toggleClass('disabled', !ok).attr('aria-disabled', !ok); });
+        },
+        // The time shown: the period ending now (it follows the time), the period ending at o.end once stepped back with ‹ (it stays put
+        // until stepped forward to now again or a period tab is picked), or the selected calendar months.
+        _span: function () {
+            var self = this, o = self.options, months = self._months();
+            if (months) return { from: self._monthSpan(months[0]).from, to: self._monthSpan(months[months.length - 1]).to, live: false };
+            var len = self._days() * DAY, now = Date.now();
+            if (num(o.end)) return { from: o.end - len, to: o.end, live: false };
+            return { from: now - len, to: now, live: true };
+        },
+        // The time of the oldest record of the view's items, or undefined when not known. Only some sources give a kind's first; when an
+        // item of the view does not, its records may go back further, so there is no limit.
+        _earliest: function () {
+            var self = this, v = self._currentView(), map = self._kindMap(), out, unknown = false;
+            (v ? v.kinds : []).forEach(function (id) {
+                var k = map[id];
+                if (!k) return;
+                var t = k.first !== undefined && k.first !== null ? new Date(k.first).getTime() : NaN;
+                if (!isFinite(t)) unknown = true;
+                else if (out === undefined || t < out) out = t;
+            });
+            return unknown ? undefined : out;
+        },
+        // Back stops once the period reaches the oldest record; forward stops at now (calendar months: at this month).
+        _canMove: function (dir) {
+            var self = this, o = self.options, months = self._months();
+            if (dir > 0) return months ? months[months.length - 1] < self._monthSpan(Date.now()).from : num(o.end);
+            var first = self._earliest();
+            return first === undefined || self._span().from > first;
+        },
+        // One period back (dir -1) or forward (+1); calendar months all move a month. A step forward that reaches now follows the time again.
+        _move: function (dir) {
+            var self = this, o = self.options, months = self._months();
+            if (!self._canMove(dir)) return;
+            if (months) o.months = months.map(function (m) { var d = new Date(m); return new Date(d.getFullYear(), d.getMonth() + dir, 1).getTime(); });
+            else {
+                var now = Date.now(), end = (num(o.end) ? o.end : now) + dir * self._days() * DAY;
+                o.end = end >= now - 5 * 60000 ? undefined : end;
+            }
+            self._showTabs();
+            self._loadData();
+        },
+        // The dates of a period stepped back to: with times for Day, with the year for Year or when it is not this year's.
+        _spanTitle: function (from, to) {
+            var self = this, days = (to - from) / DAY, year = new Date().getFullYear();
+            var date = function (t) {
+                var d = new Date(t), y = days > 62 || d.getFullYear() !== year;
+                return (d.getMonth() + 1) + '/' + d.getDate() + (y ? '/' + String(d.getFullYear()).slice(-2) : '');
+            };
+            if (days <= 2) return date(from) + ' ' + self._time(from) + ' – ' + date(to) + ' ' + self._time(to);
+            return date(from) + ' – ' + date(to);
         },
         // Calendar months shown in place of the period (a month's label in the Year view opens the popup on that month; more can be picked
         // from the last year's there): the starts of the selected months in order, or undefined while a period is shown.
@@ -261,11 +325,9 @@
             o.dataAt = Date.now();
             var seq = o.loadSeq = (o.loadSeq || 0) + 1;
             if (ids.length === 0) { o.data = { series: {} }; self._render(); return; }
-            var days = self._days(), now = Date.now();
-            var future = ids.some(function (id) { return map[id].future === true; });
-            var from = now - days * DAY, to = future ? now + Math.max(DAY / 4, days * DAY / 4) : now;
-            var months = self._months();
-            if (months) { from = self._monthSpan(months[0]).from; to = self._monthSpan(months[months.length - 1]).to; }
+            var days = self._days(), now = Date.now(), span = self._span();
+            var future = span.live && ids.some(function (id) { return map[id].future === true; });
+            var from = span.from, to = future ? now + Math.max(DAY / 4, days * DAY / 4) : span.to;
             var path = '/state/history?kinds=' + encodeURIComponent(ids.join(',')) + '&from=' + Math.round(from) + '&to=' + Math.round(to);
             $.ajax({ url: self._url(path), type: 'get', dataType: 'json' })
                 .done(function (d) { if (seq !== o.loadSeq) return; o.data = d && typeof d === 'object' ? d : { series: {} }; o.data.reqFrom = from; o.data.reqTo = to; self._render(); })
@@ -303,6 +365,19 @@
             var self = this, o = self.options, el = self.element;
             var body = el.find('div.picWaterBody').empty();
             el.removeClass('picWaterOff');
+            // A period stepped back to is named above the charts, with a way back to the one ending now.
+            var shown = self._span();
+            if (!shown.live && !self._months()) {
+                var bar = $('<div class="picHistoryShown"></div>').appendTo(body);
+                $('<span></span>').text(self._spanTitle(shown.from, shown.to)).appendTo(bar);
+                $('<span class="picWaterTab" role="button" tabindex="0">Back to now</span>').appendTo(bar).on('click keydown', function (evt) {
+                    if (evt.type === 'keydown' && evt.key !== 'Enter' && evt.key !== ' ') return;
+                    evt.preventDefault();
+                    o.end = undefined;
+                    self._showTabs();
+                    self._loadData();
+                });
+            }
             var v = self._currentView(), map = self._kindMap();
             if (!v) {
                 $('<div class="picWaterNote"></div>').text('Nothing to show yet. Use the gear in the title to set up a view.').appendTo(body);
@@ -851,7 +926,7 @@
                     self._loadData();
                 }
             });
-            inner = $('<div class="picHistory picHistoryLarge"></div>').appendTo(dlg).historyPanel({ popup: true, months: num(month) ? [self._monthSpan(month).from] : undefined });
+            inner = $('<div class="picHistory picHistoryLarge"></div>').appendTo(dlg).historyPanel({ popup: true, months: num(month) ? [self._monthSpan(month).from] : undefined, end: num(month) ? undefined : o.end });
             inner[0].initWater({});
         },
         _newId: function () { return 'v' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); },
