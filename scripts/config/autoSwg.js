@@ -1736,7 +1736,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 else if (r.finishedAt) parts.push('Last replay finished ' + f.when(r.finishedAt) + (r.since ? ' (from ' + f.day(r.since) + ')' : '') + (r.error ? ' with an error: ' + r.error : '') + '.');
                 // a redraw of the FC projection lines (POST /state/autoSwg/bench/redraw): its progress, or when the last one finished
                 var rd = b.redraw || {};
-                if (rd.running) parts.push('Redraw running: ' + (rd.done || 0) + ' of ' + (typeof rd.total === 'number' ? rd.total : '?') + ' check' + (rd.total === 1 ? '' : 's') + '.');
+                if (rd.running) parts.push('Redraw running: ' + (rd.phase === 'reading' ? 'reading the data' : (rd.done || 0) + ' of ' + (typeof rd.total === 'number' ? rd.total : '?') + ' check' + (rd.total === 1 ? '' : 's')) + '.');
                 else if (rd.finishedAt) parts.push('Last redraw finished ' + f.when(rd.finishedAt) + (rd.since ? ' (from ' + f.day(rd.since) + ')' : ' (from now)') + (typeof rd.total === 'number' ? ', ' + rd.total + ' check' + (rd.total === 1 ? '' : 's') : '') + '.');
                 self._elBenchStatus.text(parts.join('  '));
                 // while a replay or a redraw runs, look again every 5 seconds so the line follows it
@@ -2939,6 +2939,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     .append(bar(done, total));
             };
             if (rp.running) return running('Replay', rp.done, rp.total, 'checks');
+            // a redraw first reads its data (most of its time, about 10 seconds on the Pi) and then draws every check in a second or two
+            if (rd.running && rd.phase === 'reading') {
+                el.empty().css({ color: '#0b3d5c', background: '#d6ecfa' }).show()
+                    .append($('<div></div>').text('Redraw running: reading the data first' + (typeof rd.total === 'number' ? ', then ' + rd.total + ' check' + (rd.total === 1 ? '' : 's') + ' to draw' : '') + '. This part takes about 10 seconds; the checks then go quickly.'))
+                    .append($('<div class="bench-job-pulse"></div>').css({ height: '.45rem', background: 'repeating-linear-gradient(90deg, #1e6fb1 0 .6rem, #cfe3f3 .6rem 1.2rem)', borderRadius: '.2rem', marginTop: '.3rem' }));
+                return;
+            }
             if (rd.running) return running('Redraw', rd.done, rd.total, 'checks');
             if (starting) { el.empty().css({ color: '#0b3d5c', background: '#d6ecfa' }).text('Starting the ' + starting + '...').show(); return; }
             var recent = [];
