@@ -102,7 +102,8 @@
             $('<div></div>').appendTo(line).valueSpinner({ canEdit: true, labelText: 'Hold 0% After a High Test Up To', binding: 'bandHighHoldDays', min: 0, max: 21, step: 1, units: 'days after the test', inputAttrs: { style: { width: '3rem' } } })
                 .attr('title', 'When your last FC test was above FC High, the SWG stays at 0% until the projected FC (the active model\'s, else the built-in) falls half a ppm below FC High, for up to this many days after that test, instead of the usual 2 to 3 days. The step to the maintenance % that runs if no check comes is timed for when the projection reaches FC High. 0 = off (the usual 2 to 3 days).');
             line = $('<div></div>').appendTo(pnl);
-            $('<div></div>').appendTo(line).pickList({
+            // the list fills in from the Model Bench like the two below (2026-12-07: a saved 'model.fc.bench:sun-45' showed blank, the list had only Off and the main model)
+            self._plShadow = $('<div></div>').appendTo(line).pickList({
                 bindColumn: 0, displayColumn: 1, labelText: 'Shadow Model', binding: 'shadowModel',
                 columns: [{ binding: 'val', hidden: true, text: 'Id' }, { binding: 'desc', text: 'Shadow Model' }],
                 items: [{ val: 'off', desc: 'Off' }, { val: 'model.fc.bench', desc: 'Model Bench (main model)' }], inputAttrs: { style: { width: '13rem' } }
@@ -872,6 +873,7 @@
                 self._boundModels = { activeModel: obj.activeModel, backupModel: obj.backupModel };
                 self._addModelChoice(self._plActive, obj.activeModel);
                 self._addModelChoice(self._plBackup, obj.backupModel);
+                self._addModelChoice(self._plShadow, obj.shadowModel);
             }
             dataBinder.bind(self._pnl, obj);
         },
@@ -2223,6 +2225,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 };
                 set(self._plActive, [{ val: 'off', desc: 'Off (the built-in calculation)' }]);
                 set(self._plBackup, [{ val: 'off', desc: 'None (straight to the built-in calculation)' }]);
+                set(self._plShadow, [{ val: 'off', desc: 'Off' }, { val: 'model.fc.bench', desc: 'Model Bench (main model)' }]);
             }, function () { /* no bench: the lists keep Off and model a */ });
         },
         // A saved model the list does not offer (a pinned version the bench has moved past, or a list not loaded yet) is added, so it shows as it is.
