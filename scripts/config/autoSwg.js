@@ -1729,7 +1729,14 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 var r = b.replay || {};
                 if (r.running) parts.push('Replay running: ' + (r.done || 0) + ' of ' + (r.total || '?') + '.');
                 else if (r.finishedAt) parts.push('Last replay finished ' + f.when(r.finishedAt) + (r.since ? ' (from ' + f.day(r.since) + ')' : '') + (r.error ? ' with an error: ' + r.error : '') + '.');
+                // a redraw of the FC projection lines (POST /state/autoSwg/bench/redraw): its progress, or when the last one finished
+                var rd = b.redraw || {};
+                if (rd.running) parts.push('Redraw running: ' + (rd.done || 0) + ' of ' + (typeof rd.total === 'number' ? rd.total : '?') + ' check' + (rd.total === 1 ? '' : 's') + '.');
+                else if (rd.finishedAt) parts.push('Last redraw finished ' + f.when(rd.finishedAt) + (rd.since ? ' (from ' + f.day(rd.since) + ')' : ' (from now)') + (typeof rd.total === 'number' ? ', ' + rd.total + ' check' + (rd.total === 1 ? '' : 's') : '') + '.');
                 self._elBenchStatus.text(parts.join('  '));
+                // while a replay or a redraw runs, look again every 5 seconds so the line follows it
+                clearTimeout(self._benchPoll);
+                if (r.running || rd.running) self._benchPoll = setTimeout(function () { if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench(); }, 5000);
                 if (b.lastError) $('<span></span>').css({ color: '#c0392b', marginLeft: '.4rem' }).text('Last error: ' + b.lastError).appendTo(self._elBenchStatus);
                 var c = b.coverage || {};
                 if (c.error) self._elBenchCoverage.text('Input coverage could not be worked out: ' + c.error);
@@ -1778,7 +1785,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 if (p.eventLoop) parts.push('njsPC event loop: longest delay ' + p.eventLoop.maxMs + ' ms since start.');
                 if (p.worstBlock) parts.push('Longest plugin call: ' + p.worstBlock.what + ', ' + p.worstBlock.ms + ' ms (' + f.when(p.worstBlock.at) + ').');
                 if (p.failuresLast10Min) parts.push(p.failuresLast10Min + ' failure' + (p.failuresLast10Min === 1 ? '' : 's') + ' in the last 10 minutes.');
-                if (p.heap && p.heap.restartAdvised) parts.push('Memory has grown ' + p.heap.grownMb + ' MB over its reloads: restart njsPC when convenient.');
+                if (p.heap && p.heap.restartAdvised) parts.push('Memory has stayed ' + (typeof p.heap.keptMb === 'number' ? p.heap.keptMb : p.heap.grownMb) + ' MB above where it started for the last 10 minutes, over its reloads: restart njsPC when convenient.');
                 self._elBenchPlugin.text(parts.join('  '));
                 if (p.lastError) $('<span></span>').css({ color: '#c0392b', marginLeft: '.4rem' }).text('Last plugin error: ' + p.lastError).appendTo(self._elBenchPlugin);
             }, function () { self._elBenchPlugin.text(''); });
