@@ -1763,11 +1763,12 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with model a: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
                     + '% of the hours with every input), or an implausible projection (below zero, or above the reading before plus the chlorine credited). A gap band shows its band from ' + sc.minGapN + ' pairs on.' : '');
                 self._renderBenchTables();
-                // While a replay runs, follow it (only while the bench is open on the page).
+                // While a replay or a redraw runs, follow it every 3 seconds (only while the bench is open on the page). 2026-12-07: this re-armed the
+                // timer for a replay only, after the redraw had armed it above, so a redraw's box stayed on "reading the data first".
                 clearTimeout(self._benchPoll);
-                if (r.running) self._benchPoll = setTimeout(function () {
+                if (r.running || rd.running) self._benchPoll = setTimeout(function () {
                     if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench();
-                }, 5000);
+                }, 3000);
             }, function (status) {
                 if (status === 503) self._elBenchStatus.text('The Model Bench is not loaded: the Pool Assist plugin is not running in njsPC (see the line below). SWG Assist works without it.');
                 else if (status === 404) self._elBenchStatus.text('This njsPC has no Model Bench.');
