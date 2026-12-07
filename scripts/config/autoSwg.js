@@ -1684,6 +1684,8 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             $('<div></div>').appendTo(btnPnl).actionButton({ text: 'Download CSV', icon: '<i class="fas fa-download"></i>' })
                 .attr('title', 'Every score row the bench keeps (up to 18 months), live and replay, as CSV.')
                 .on('click', function () { self._downloadBenchCsv(); });
+            // a replay or redraw running, or just finished: in plain sight under the buttons (2026-12-07: in the grey status line it was easy to miss)
+            self._elBenchJob = $('<div></div>').insertAfter(btnPnl).css({ fontWeight: 'bold', padding: '.4rem .6rem', borderRadius: '.25rem', margin: '.3rem 0' }).hide();
             // Loads each time it is opened (the accordion's own click handler runs first and sets data-expanded).
             acc.on('click keydown', 'div.picAccordian-title:first', function (evt) {
                 if (evt.type === 'keydown' && evt.key !== 'Enter' && evt.key !== ' ' && evt.key !== 'Spacebar') return;
@@ -1717,6 +1719,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             self._benchGet('/state/autoSwg/bench', function (b) {
                 self._bench = b || {};
                 b = self._bench;
+                self._renderBenchJob(b);
                 if (b.pending) {
                     // just after njsPC or the plugin started, while a long job runs: the scoreboard fills in when it finishes
                     var q = b.queue || {}, rp = b.replay || {};
@@ -1738,7 +1741,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 self._elBenchStatus.text(parts.join('  '));
                 // while a replay or a redraw runs, look again every 5 seconds so the line follows it
                 clearTimeout(self._benchPoll);
-                if (r.running || rd.running) self._benchPoll = setTimeout(function () { if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench(); }, 5000);
+                if (r.running || rd.running) self._benchPoll = setTimeout(function () { if (self.element.closest('body').length && makeBool(self._benchAcc.attr('data-expanded'))) self._loadBench(); }, 3000);
                 if (b.lastError) $('<span></span>').css({ color: '#c0392b', marginLeft: '.4rem' }).text('Last error: ' + b.lastError).appendTo(self._elBenchStatus);
                 var c = b.coverage || {};
                 if (c.error) self._elBenchCoverage.text('Input coverage could not be worked out: ' + c.error);
@@ -2902,6 +2905,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         var n = parseInt(days.val(), 10);
                         if (!(n >= 7 && n <= 548)) n = 120;
                         $.pic.modalDialog.closeDialog(this);
+                        self._renderBenchJob(self._bench, 'replay');
                         $.postApiService('/state/autoSwg/bench/replay?since=' + n, {}, 'Starting the replay...', function () {
                             if (!makeBool(self._benchAcc.attr('data-expanded'))) self._benchAcc[0].expanded(true);
                             setTimeout(function () { self._loadBench(); }, 1500);
@@ -2917,6 +2921,33 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             days = $('<input type="number" min="7" max="548" step="1">').val(120).css({ width: '5rem' }).appendTo(row);
             $('<span></span>').appendTo(row).text('days (7 to 548)');
         },
+        // The replay or redraw that is running, with how far it is and a bar, or the one that finished in the last 15 minutes; nothing otherwise.
+        // `starting` shows a job just asked for before the bench reports it.
+        _renderBenchJob: function (b, starting) {
+            var self = this, el = self._elBenchJob, f = self._benchFmt;
+            if (!el) return;
+            b = b || {};
+            var rp = b.replay || {}, rd = b.redraw || {}, now = Date.now();
+            var bar = function (done, total) {
+                var pct = typeof total === 'number' && total > 0 ? Math.max(0, Math.min(100, (done || 0) / total * 100)) : 0;
+                return $('<div></div>').css({ height: '.45rem', background: '#cfe3f3', borderRadius: '.2rem', marginTop: '.3rem', overflow: 'hidden' })
+                    .append($('<div></div>').css({ height: '100%', width: pct.toFixed(0) + '%', background: '#1e6fb1' }));
+            };
+            var running = function (what, done, total, unit) {
+                el.empty().css({ color: '#0b3d5c', background: '#d6ecfa' }).show()
+                    .append($('<div></div>').text(what + ' running: ' + (done || 0) + ' of ' + (typeof total === 'number' ? total : '?') + ' ' + unit + (typeof total === 'number' && total > 0 ? ' (' + Math.round((done || 0) / total * 100) + '%)' : '') + '. The status updates every few seconds.'))
+                    .append(bar(done, total));
+            };
+            if (rp.running) return running('Replay', rp.done, rp.total, 'checks');
+            if (rd.running) return running('Redraw', rd.done, rd.total, 'checks');
+            if (starting) { el.empty().css({ color: '#0b3d5c', background: '#d6ecfa' }).text('Starting the ' + starting + '...').show(); return; }
+            var recent = [];
+            if (rp.finishedAt && now - new Date(rp.finishedAt).getTime() < 15 * 60000) recent.push({ at: new Date(rp.finishedAt).getTime(), text: 'Replay finished ' + f.when(rp.finishedAt) + (rp.error ? ' with an error: ' + rp.error : '') + '.' , error: !!rp.error });
+            if (rd.finishedAt && now - new Date(rd.finishedAt).getTime() < 15 * 60000) recent.push({ at: new Date(rd.finishedAt).getTime(), text: 'Redraw finished ' + f.when(rd.finishedAt) + (typeof rd.total === 'number' ? ': ' + rd.total + ' check' + (rd.total === 1 ? '' : 's') + ' redrawn' : '') + '. Reload the History panel to see the lines.' });
+            if (!recent.length) { el.hide(); return; }
+            recent.sort(function (x, y) { return y.at - x.at; });
+            el.empty().css({ color: recent[0].error ? '#7a1f14' : '#1d5e20', background: recent[0].error ? '#fadbd8' : '#d9f2dc' }).text(recent[0].text).show();
+        },
         // Redraw the FC projection lines (POST /state/autoSwg/bench/redraw[?since=days]): now on the last check's fits, or every check's since then,
         // each at its own check with its fits and the SWG % then. It changes no fit and no score; the lines show on the History panel and the chart.
         _showBenchRedraw: function () {
@@ -2928,6 +2959,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                         var n = parseInt(days.val(), 10);
                         $.pic.modalDialog.closeDialog(this);
                         var q = n >= 1 && n <= 180 ? '?since=' + n : '';
+                        self._renderBenchJob(self._bench, 'redraw');
                         $.postApiService('/state/autoSwg/bench/redraw' + q, {}, q ? 'Starting the redraw...' : 'Redrawing the projections...', function () {
                             if (!makeBool(self._benchAcc.attr('data-expanded'))) self._benchAcc[0].expanded(true);
                             setTimeout(function () { self._loadBench(); }, 1500);
