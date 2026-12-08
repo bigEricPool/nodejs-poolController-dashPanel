@@ -2231,11 +2231,13 @@ note('Projected FC is what the algorithm said FC would be just before each readi
         _benchDescribe: function (v) {
             if (v.kind === 'live') return 'SWG Assist\'s projection as it ran, exactly as it logged it: the built-in calculation, or the Active Model at each check it drove, as it stood just before each test, and its line with its burn. Its scores are those of whatever SWG Assist was using.' + (v.dilution ? ' Plus the water balance beyond the dilution its burn average already holds.' : '');
             if (v.kind === 'copy') return 'SWG Assist\'s own calculation, run by the bench with every setting and input SWG Assist uses (its window, weighting and taper, the night burn, the liquid chlorine credit, the anomaly tolerance, the temperature adjustment, the run window, the cycle count and super chlorinate). Its burn and FC at each check are SWG Assist\'s; unlike SWG Assist\'s own projection, it can be replayed over the past.' + (v.dilution ? ' Plus the water balance beyond the dilution its burn average already holds.' : '');
-            if (v.kind === 'plain') return 'A flat burn: the average of the last ' + (v.windowDays || 14) + ' days of FC intervals.';
+            var water = v.dilution ? ' Plus the water balance (rain and added water dilute FC, evaporation concentrates it).' : '';
+            if (v.kind === 'plain' && v.steadyFc) return 'A burn per ppm of FC: the loss of the last ' + (v.windowDays || 14) + ' days of FC intervals over their FC-days, so the burn rises and falls with FC.' + water;
+            if (v.kind === 'plain') return 'A flat burn: the average of the last ' + (v.windowDays || 14) + ' days of FC intervals.' + water;
             var sun = { none: 'no sun term', station: 'station sun', pool: 'pool sun (station sun on the water, after shade and screen)', poolHourHigh: 'pool sun from the hour highs', clearPool: 'clear-sky pool sun times the recent clearness', solarTemp: 'how much warmer the solar temperature sensor reads than the air (an indirect sign of sun)' }[v.sun] || v.sun;
-            return 'Burn = a x ' + (v.fcTerm === 'none' ? '' : (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ') + sun + (v.temp ? ' x a water-temperature factor' : '') + ' + b' + (v.rainWash ? ' + a rain wash-in term' : '') + (v.ph ? ' + c x (pH - 7.8), pH the last test' : '')
+            return 'Burn = a x ' + (v.fcTerm === 'none' ? '' : (v.fcTerm === 'fc' ? 'FC' : 'FC/CYA') + ' x ') + sun + (v.temp ? ' x a water-temperature factor' : '') + (v.steadyFc ? ' + b x FC' : ' + b') + (v.rainWash ? ' + a rain wash-in term' : '') + (v.ph ? ' + c x (pH - 7.8), pH the last test' : '')
                 + '; fitted on the last ' + (v.fitDays || 30) + ' days (ridge ' + (typeof v.ridge === 'number' ? v.ridge : 0.5) + ')' + (v.fcTerm === 'none' ? '; no CYA term' : '; CYA ' + (v.cya === 'path' ? 'on the path between tests' : 'held at the last test'))
-                + '; FC inside the gap ' + (v.fcPath === 'held' ? 'held at the start reading' : 'following the model') + '.';
+                + '; FC inside the gap ' + (v.fcPath === 'held' ? 'held at the start reading' : 'following the model') + '.' + water;
         },
         // "N (long gap a, thin inputs b, implausible c)" for a block's flagged pairs; '--' from an njsPC that does not flag them
         _benchExcluded: function (blk) {
@@ -2938,6 +2940,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var fShort = field('Short name', $('<input type="text" maxlength="24">').val(copy ? '' : (v.short || '')).attr('placeholder', made && !v.short ? made : 'made from the settings').css({ width: '12rem' }), 'for lists and legends; blank: made from the settings');
             var x = {};
             if (v.kind === 'plain') x.windowDays = field('Average over', num(v.windowDays), 'days (1 to 60)');
+            if (v.kind === 'plain' || v.kind === 'model') x.steadyFc = field('Steady burn per ppm of FC', $('<input type="checkbox">').prop('checked', v.steadyFc === true), 'the steady burn rises and falls with FC');
             if (v.kind === 'model') {
                 x.sun = field('Sun term', select([['pool', 'Pool sun (on the water)'], ['station', 'Station sun'], ['poolHourHigh', 'Pool sun from the hour highs'], ['clearPool', 'Clear-sky pool sun x clearness'], ['solarTemp', 'Solar temperature over air temperature'], ['none', 'No sun term']], v.sun || 'pool'));
                 x.fcTerm = field('Burn scales with', select([['fcCya', 'FC/CYA'], ['fc', 'FC alone'], ['none', 'Nothing (sun alone)']], v.fcTerm || 'fcCya'));
@@ -2951,6 +2954,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 x.rainWash = field('Rain wash-in term', $('<input type="checkbox">').prop('checked', v.rainWash === true));
                 x.ph = field('pH term (the last pH test)', $('<input type="checkbox">').prop('checked', v.ph === true));
             }
+            if (v.kind === 'plain' || v.kind === 'model') x.dilution = field('Water balance', $('<input type="checkbox">').prop('checked', v.dilution === true), 'rain and added water dilute FC');
             $('<div></div>').appendTo(dlg).css({ fontSize: '.85em', color: '#666', marginTop: '.4rem' })
                 .text(copy ? 'The copy starts at version 1 and is fitted from the next check. Replay scores it over the past.' : 'If this changes how the model works it becomes version ' + (v.version + 1) + '; the scores of version ' + v.version + ' are kept and scored apart.');
             var save = function (dlgEl) {
