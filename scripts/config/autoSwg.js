@@ -1645,6 +1645,12 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             self._elBenchLive = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
             self._selBenchReplay = pick('Replay rows (worked out over the past)', [['next', 'Next test'], ['skip', 'Skip one test (the weekly-testing case)'], ['forecast', 'Forecast (only what was known at the check)']], 'next');
             self._elBenchReplay = $('<div></div>').appendTo(pnl).css({ overflowX: 'auto' });
+            // trips (njsPC 2026-12-08): each trip-length gap projected from the reading before it to the test after it; an older njsPC has no trips and the
+            // section stays hidden
+            self._elBenchTripsHead = $('<div></div>').appendTo(pnl).hide();
+            self._selBenchTrips = pick('Trips (the long gaps, scored apart)', [['live', 'Live rows'], ['replay', 'Replay rows']], 'live');
+            self._selBenchTrips.parent().appendTo(self._elBenchTripsHead);
+            self._elBenchTrips = $('<div></div>').appendTo(self._elBenchTripsHead).css({ overflowX: 'auto' });
             $('<div></div>').appendTo(pnl).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
                 .text('Miss: the test minus the projection. Band: 90% of the misses fall within ± this (ppm). 5% to 95%: the misses at those points, so a lopsided range shows a skew. MAE: the mean size of a miss. Scored (live rows): how many of the FC tests in the period after this version was first fitted it scored; fewer, in red, means checks were missed. An earlier version scored in the period shows on its own line under the model. '
                     + 'Bias: the mean miss; positive means the tests came in higher than projected (the model expects more burn than there was), negative the other way. '
@@ -2030,6 +2036,69 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             };
             build(self._elBenchLive, false);
             build(self._elBenchReplay, true);
+            self._renderBenchTrips();
+        },
+        // The trip view: every model's projection over each trip-length gap (longer than the longest gap scored, up to the longest trip) against the test
+        // after it. A trip has the long-gap flag, so it is never in the tables above; here it is listed with any other flag, and counted only without one.
+        _renderBenchTrips: function () {
+            var self = this, f = self._benchFmt, b = self._bench || {}, sc = b.scoring || {};
+            var vs = (Array.isArray(b.variants) ? b.variants : []).filter(function (v) { return v.trips && !v.retired && self._benchShown(v.id); });
+            var el = self._elBenchTrips;
+            if (!el) return;
+            el.empty();
+            if (!Array.isArray(b.trips) || !vs.length) { self._elBenchTripsHead.hide(); return; }
+            self._elBenchTripsHead.show();
+            var replay = self._selBenchTrips.val() === 'replay';
+            var span = 'gaps over ' + sc.maxGapDays + ' and up to ' + sc.tripGapDays + ' days';
+            if (!b.trips.length) {
+                $('<div></div>').appendTo(el).css({ fontSize: '.85em', fontStyle: 'italic', color: '#888', padding: '.2rem .25rem' })
+                    .text('No trips in the FC history (' + span + ').');
+                return;
+            }
+            var rows = vs.map(function (v) { return { v: v, t: (replay ? v.trips.replay : v.trips.live) || { n: 0, nAll: 0, pairs: [] } }; })
+                .filter(function (x) { return !(replay && x.v.kind === 'live'); });
+            // the models with trips scored first, the smallest mean miss first
+            rows.sort(function (a, c) {
+                var ka = a.t.n > 0 ? 0 : 1, kc = c.t.n > 0 ? 0 : 1;
+                if (ka !== kc) return ka - kc;
+                return ka === 0 ? a.t.mae - c.t.mae : 0;
+            });
+            var trips = b.trips;
+            var tbl = $('<table></table>').css({ width: '100%', borderCollapse: 'collapse', fontSize: '.85em', marginBottom: '.3rem' }).appendTo(el);
+            var head = $('<tr></tr>').appendTo($('<thead></thead>').appendTo(tbl));
+            var th = function (text, align, title) { var c = $('<th></th>').text(text).css({ textAlign: align, padding: '.2rem .5rem', borderBottom: '1px solid #999', whiteSpace: 'nowrap' }).appendTo(head); if (title) c.attr('title', title); };
+            th('Model', 'left'); th('Trips', 'right'); th('MAE', 'right'); th('Bias', 'right'); th('Worst', 'right');
+            trips.forEach(function (g) { th(f.day(g.t1) + ' (' + g.days + ' d)', 'right', 'From the test ' + f.when(g.t1) + ' to the test ' + f.when(g.t) + ': the miss, the test minus the projection'); });
+            var body = $('<tbody></tbody>').appendTo(tbl);
+            var td = function (tr, text, align) { return $('<td></td>').text(text).css({ textAlign: align, padding: '.2rem .5rem', borderBottom: '1px solid #ddd', whiteSpace: 'nowrap' }).appendTo(tr); };
+            // a miss of more than 1 ppm below the projection (the pool came back lower than the model said) in red: the side that matters on a trip
+            var tint = function (cell, miss) { if (typeof miss === 'number' && miss < -1) cell.css({ color: '#c0392b' }); };
+            rows.forEach(function (x) {
+                var v = x.v, t = x.t;
+                var tr = $('<tr></tr>').appendTo(body);
+                if (v.kind === 'live') tr.css({ background: 'rgba(128,128,128,.12)', fontWeight: 'bold' });
+                if (!t.n) tr.css({ color: '#999' });
+                $('<td></td>').appendTo(tr).css({ padding: '.2rem .5rem', borderBottom: '1px solid #ddd', minWidth: '12rem' })
+                    .append($('<div></div>').append(self._benchBadge(v.tag)).append($('<span></span>').text(v.label || v.id)))
+                    .append($('<div></div>').css({ fontSize: '.8em', fontWeight: 'normal', color: '#999' }).text((v.short ? v.short + ' · ' : '') + 'v' + v.version))
+                    .attr('title', 'Model id ' + v.id);
+                td(tr, t.n + (t.nAll > t.n ? ' of ' + t.nAll : ''), 'right').attr('title', t.nAll > t.n ? (t.nAll - t.n) + ' trip' + (t.nAll - t.n === 1 ? '' : 's') + ' listed but not counted (another flag)' : '');
+                td(tr, f.n2(t.mae), 'right');
+                td(tr, f.signed(t.bias), 'right');
+                tint(td(tr, f.signed(t.worst), 'right'), t.worst);
+                trips.forEach(function (g) {
+                    var gt = new Date(g.t).getTime();
+                    var p = (t.pairs || []).find(function (q) { return Math.abs(q.t - gt) < 60000; });
+                    if (!p) { td(tr, '--', 'right').attr('title', 'Not scored for this trip (no fit from a check before the test, or the model began after it)'); return; }
+                    var cell = td(tr, f.signed(p.miss), 'right').attr('title', 'Started at ' + f.n2(p.f1) + ', projected ' + f.n2(p.proj) + ', tested ' + f.n2(p.test)
+                        + (p.flags ? '. Not counted: ' + p.flags.map(function (k) { return self._benchFlagNames[k] || k; }).join(', ') : ''));
+                    if (p.flags) cell.css({ color: '#999', fontStyle: 'italic' }); else tint(cell, p.miss);
+                });
+            });
+            $('<div></div>').appendTo(el).css({ fontSize: '.8em', color: '#888', margin: '.2rem 0 .4rem .25rem' })
+                .text('Trips are the ' + span + ' between FC tests. Each column is one trip: the miss of the model\'s projection from the test before it to the test after it (the test minus the projection), live as the model stood at the check before the return test, or as worked out by Replay. '
+                    + 'Negative: the pool came back lower than projected; worse than -1 ppm shows in red. A trip with another flag (thin inputs, an implausible projection, too few tests to fit) is shown in grey and not counted. '
+                    + 'Trips never count in the tables above. The models fit a trip as one long interval, weighted by the part of it inside their window, but still need their usual number of ordinary intervals to fit.');
         },
         // The comparisons between models (the scoreboard's `comparisons`, AutoSwgBenchCompare.ts in the plugin): every current model on the same tests
         // against the main model, and each pair of models that differ in one setting on the tests both have. Live rows or replay rows.
@@ -2768,16 +2837,18 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                     var sc = s.scoring;
                     section('Scoring: the pairs the bench cannot score fairly');
                     $('<div></div>').appendTo(wrap).css({ fontSize: '.85em', color: '#666', marginBottom: '.3rem' })
-                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with model a, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits. '
+                        .text('A flagged pair is kept in the scores and shown hollow on the chart, but left out of the bands and the comparison with model a, the same way for the SWG Assist projection and every model. Long-gap and thin-input intervals are also left out of the model fits, except a trip: a gap up to the longest trip is fitted as one long interval and scored apart in the Trips table. '
                             + 'The scoreboard judges every pair again with these settings. Pairs scored before the bench kept input coverage are judged only for a long gap or an implausible projection until you run Replay again.');
                     var sBox = $('<div></div>').appendTo(wrap);
                     var maxGap = field(sBox, 'Longest gap scored', num(sc.maxGapDays), 'days (1 to 60, default 10)');
                     var minCov = field(sBox, 'Fewest hours with every input', num(sc.minCoverage), 'share of the gap, 0 to 1 (default 0.9)');
                     var minN = field(sBox, 'Pairs a gap band needs', num(sc.minGapN), 'before its band is shown (1 to 100, default 8)');
+                    // an older njsPC has no trips
+                    var maxTrip = typeof sc.tripGapDays === 'number' ? field(sBox, 'Longest trip', num(sc.tripGapDays), 'days: a longer gap than the longest scored, up to this, is a trip, fitted and scored apart (1 to 60, default 21; at or below the longest gap scored: no trips)') : undefined;
                     var sBtn = $('<div class="picBtnPanel btn-panel"></div>').appendTo(wrap);
                     $('<div></div>').appendTo(sBtn).actionButton({ text: 'Save Scoring', icon: '<i class="fas fa-save"></i>' }).on('click', function () {
                         var body = {};
-                        [['maxGapDays', maxGap], ['minCoverage', minCov], ['minGapN', minN]].forEach(function (p) { var x = parseFloat(p[1].val()); if (isFinite(x)) body[p[0]] = x; });
+                        [['maxGapDays', maxGap], ['minCoverage', minCov], ['minGapN', minN], ['tripGapDays', maxTrip]].forEach(function (p) { if (!p[1]) return; var x = parseFloat(p[1].val()); if (isFinite(x)) body[p[0]] = x; });
                         put({ scoring: body }, 'Saved the scoring settings. The scoreboard uses them at once; the fits from the next check.');
                     });
                 }
