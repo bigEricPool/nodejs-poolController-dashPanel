@@ -1761,7 +1761,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
                 self._renderBenchChemLine(b.chem);
                 var sc = b.scoring;
                 self._elBenchFlagsNote.text(sc ? 'Flagged pairs are kept but left out of the bands and the comparison with model a: a long gap (over ' + sc.maxGapDays + ' days), thin inputs (under ' + Math.round(sc.minCoverage * 100)
-                    + '% of the hours with every input), or an implausible projection (below zero, or above the reading before plus the chlorine credited). A gap band shows its band from ' + sc.minGapN + ' pairs on.' : '');
+                    + '% of the hours with every input), an implausible projection (below zero, or above the reading before plus the chlorine credited), or a model with too few tests in its window to fit, which then scores the 14-day plain average under its name. A gap band shows its band from ' + sc.minGapN + ' pairs on.' : '');
                 self._renderBenchTables();
                 // While a replay or a redraw runs, follow it every 3 seconds (only while the bench is open on the page). 2026-12-07: this re-armed the
                 // timer for a replay only, after the redraw had armed it above, so a redraw's box stayed on "reading the data first".
@@ -2179,9 +2179,10 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             if (e.longGap) parts.push('long gap ' + e.longGap);
             if (e.thinInputs) parts.push('thin inputs ' + e.thinInputs);
             if (e.implausible) parts.push('implausible ' + e.implausible);
+            if (e.fallback) parts.push('too few tests to fit ' + e.fallback);
             return x + (parts.length ? ' (' + parts.join(', ') + ')' : '');
         },
-        _benchFlagNames: { longGap: 'long gap', thinInputs: 'thin inputs', implausible: 'implausible' },
+        _benchFlagNames: { longGap: 'long gap', thinInputs: 'thin inputs', implausible: 'implausible', fallback: 'too few tests to fit (the 14-day average)' },
         // A score row's flags judged with the scoreboard's scoring settings (the rule of njsPC scoreFlags), so the chart agrees with the tables; with no
         // settings (an njsPC that does not flag) the flags written with the row, if any.
         _benchRowFlags: function (r) {
@@ -2191,6 +2192,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             if (r.days > s.maxGapDays) out.push('longGap');
             if (typeof r.cov === 'number' && r.cov < s.minCoverage) out.push('thinInputs');
             if (r.proj < 0 || (typeof r.gen === 'number' && r.proj > r.f1 + r.gen + 1e-6)) out.push('implausible');
+            if (r.fallback) out.push('fallback');
             return out;
         },
         _benchPalette: ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#393b79', '#ad494a', '#637939', '#843c39'],
@@ -2311,7 +2313,7 @@ note('Projected FC is what the algorithm said FC would be just before each readi
             var chart = $('<div></div>').appendTo(wrap);
             var legend = $('<div></div>').appendTo(wrap).css({ display: 'flex', flexWrap: 'wrap', gap: '.3rem .9rem', fontSize: '.85em', margin: '.3rem 0' });
             $('<div></div>').appendTo(wrap).css({ fontSize: '.8em', color: '#888' })
-                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs or an implausible projection): kept, but left out of the bands and the comparison with model a. Hover a point for its numbers; click a model in the legend to hide or show it. SWG Assist as it ran is scored at the next test only.');
+                .text('Black dots: the FC tests. Each model\'s projection for a test is drawn at that test (lines join a model\'s projections; they are not a path between tests). The shaded band is your FC range. Below: the misses (test minus projection). Hollow points are flagged pairs (a long gap, thin inputs, an implausible projection, or too few tests to fit): kept, but left out of the bands and the comparison with model a. Hover a point for its numbers; click a model in the legend to hide or show it. SWG Assist as it ran is scored at the next test only.');
             var rows = [], hidden = self._benchChartHidden || (self._benchChartHidden = {});
             var draw = function () {
                 var useReplay = selRows.val() === 'replay', horizon = selHorizon.val(), mode = selMode.val();
